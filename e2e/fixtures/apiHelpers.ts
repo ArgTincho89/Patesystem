@@ -83,6 +83,7 @@ export interface CreateTransactionInput {
   montoA?: number;
   montoB?: number;
   ivaPorcentaje?: number;
+  comments?: string;
   recurrente?: boolean;
   frecuencia?: 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'annual';
   fechaFin?: string;

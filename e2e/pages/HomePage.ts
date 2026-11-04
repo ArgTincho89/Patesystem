@@ -68,7 +68,7 @@ export class HomePage extends BasePage {
     await form.submit(data);
   }
 
-  async createExpense(categoryName: string, titulo: string, monto: number, fecha?: string, clasificacion: 'fijo' | 'variable' = 'variable'): Promise<void> {
+  async createExpense(categoryName: string, titulo: string, monto: number, fecha?: string, clasificacion: 'fijo' | 'variable' = 'variable', comments?: string): Promise<void> {
     await this.submitTransaction({
       tipo: 'expense',
       categoryName,
@@ -76,6 +76,7 @@ export class HomePage extends BasePage {
       monto,
       fecha,
       clasificacion,
+      comments,
     });
   }
 
@@ -522,6 +523,33 @@ export class HomePage extends BasePage {
       await form.fillAmount(nuevoMonto);
     }
     await form.save();
+  }
+
+  async editTransactionComments(titulo: string, comments: string): Promise<void> {
+    await this.openTransactionOptions(titulo);
+    await this.page.locator('.modal-overlay button:has-text("Editar")').click();
+    const form = new TransactionForm(this.page);
+    await form.waitForOpen();
+    await form.fillComments(comments);
+    await form.save();
+  }
+
+  async expectTransactionCommentsInDetailAndEdit(titulo: string, comments: string): Promise<void> {
+    await this.openTransactionOptions(titulo);
+    const details = this.page.locator('.modal-overlay .transaction-comments');
+    await expect(details).toBeVisible();
+    await expect(details).toContainText(comments);
+    await expect(this.page.locator('.modal-overlay img')).toHaveCount(0);
+    await this.page.locator('.modal-overlay button:has-text("Editar")').click();
+    await expect(this.page.locator('#transaction-comments')).toHaveValue(comments);
+    await this.page.locator('.modal-overlay button:has-text("Cancelar")').click();
+  }
+
+  async expectDesktopTransactionCommentTooltip(titulo: string, comments: string): Promise<void> {
+    const item = this.page.locator('.desktop-transaction-item').filter({ hasText: titulo });
+    await expect(item).toHaveAttribute('title', `Comentarios: ${comments}`);
+    await expect(item).not.toContainText(comments);
+    await item.hover();
   }
 
   async deleteTransaction(titulo: string): Promise<void> {

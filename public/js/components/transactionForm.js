@@ -245,6 +245,19 @@ const TransactionForm = {
     }
     updateRecurringVisibility();
 
+    const commentsGroup = create('div', { className: 'form-group' });
+    const commentsLabel = create('label', { textContent: 'Comentarios' });
+    const commentsInput = create('textarea', {
+      className: 'form-control',
+      rows: '3',
+      id: 'transaction-comments'
+    });
+    commentsLabel.setAttribute('for', commentsInput.id);
+    commentsInput.value = transaction?.comments ?? '';
+    commentsGroup.appendChild(commentsLabel);
+    commentsGroup.appendChild(commentsInput);
+    form.appendChild(commentsGroup);
+
     const footer = create('div', { style: { display: 'flex', gap: '8px' } });
     const cancelBtn = create('button', {
       className: 'btn btn-ghost',
@@ -266,7 +279,8 @@ const TransactionForm = {
         tipo: selectedType,
         titulo,
         monto: parseFloat(amountInput.value),
-        fecha: dateInput.value
+        fecha: dateInput.value,
+        comments: commentsInput.value
       };
 
       if (selectedType === 'expense' || selectedType === 'income') {

@@ -14,6 +14,7 @@ export interface TransactionFormData {
   montoA?: number;
   montoB?: number;
   ivaPorcentaje?: number;
+  comments?: string;
   recurrent?: boolean;
   frecuencia?: 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'annual';
   indeterminado?: boolean;
@@ -59,6 +60,10 @@ export class TransactionForm {
 
   async fillDate(date: string): Promise<void> {
     await this.modal.locator('input.form-control[type="date"]').first().fill(date);
+  }
+
+  async fillComments(comments: string): Promise<void> {
+    await this.modal.locator('#transaction-comments').fill(comments);
   }
 
   async selectClasificacion(value: ExpenseClasificacion | IncomeClasificacion): Promise<void> {
@@ -117,6 +122,9 @@ export class TransactionForm {
     await this.fillAmount(data.monto);
     if (data.fecha) {
       await this.fillDate(data.fecha);
+    }
+    if (data.comments !== undefined) {
+      await this.fillComments(data.comments);
     }
     if (data.clasificacion) {
       await this.selectClasificacion(data.clasificacion);

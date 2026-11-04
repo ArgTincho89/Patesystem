@@ -67,6 +67,21 @@ Característica: Gestión de transacciones desde la home
     Y no veo la transacción "Original"
     Y no hay errores críticos en la consola
 
+  Escenario: Guardar y editar comentarios en la experiencia móvil
+    Cuando abro la página de inicio
+    Y mantengo el modo móvil en viewport 375
+    Y creo un gasto en "Gastos UI" llamado "Gasto con comentarios" por 45 con comentarios "Comentario de prueba en móvil"
+    Entonces los comentarios de "Gasto con comentarios" se muestran en el detalle y el formulario de edición como "Comentario de prueba en móvil"
+    Cuando actualizo los comentarios de "Gasto con comentarios" a "Comentario actualizado"
+    Entonces los comentarios de "Gasto con comentarios" se muestran en el detalle y el formulario de edición como "Comentario actualizado"
+
+  Escenario: Mostrar comentarios en la lista de escritorio sin cambiar su contenido visible
+    Cuando abro la página de inicio
+    Y configuro el inicio en modo escritorio
+    Y creo un gasto en "Gastos UI" llamado "Gasto de escritorio" por 60 con comentarios "<img src=x onerror=alert(1)>"
+    Entonces el tooltip de escritorio de "Gasto de escritorio" muestra los comentarios "<img src=x onerror=alert(1)>"
+    Y los comentarios de "Gasto de escritorio" se muestran en el detalle y el formulario de edición como "<img src=x onerror=alert(1)>"
+
   Escenario: Eliminar transacción desde la lista
     Cuando abro la página de inicio
     Y creo un gasto en "Gastos UI" llamado "ABorrar" por 55

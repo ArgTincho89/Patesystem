@@ -79,7 +79,7 @@ router.get('/:id', (req, res) => {
 });
 
 router.post('/', (req, res) => {
-  const { tipo, monto, titulo, categoryId, fecha, recurrente, frecuencia, fechaFin, clasificacion, montoA, montoB, ivaPorcentaje } = req.body;
+  const { tipo, monto, titulo, categoryId, fecha, recurrente, frecuencia, fechaFin, clasificacion, montoA, montoB, ivaPorcentaje, comments } = req.body;
 
   if (!tipo || !['expense', 'income', 'refund'].includes(tipo)) {
     return res.status(400).json({ error: 'Tipo inválido. Debe ser: expense, income o refund' });
@@ -95,6 +95,10 @@ router.post('/', (req, res) => {
 
   if (recurrente && frecuencia && !['monthly', 'bimonthly', 'quarterly', 'semiannual', 'annual'].includes(frecuencia)) {
     return res.status(400).json({ error: 'Frecuencia inválida. Debe ser: monthly, bimonthly, quarterly, semiannual o annual' });
+  }
+
+  if (comments !== undefined && typeof comments !== 'string') {
+    return res.status(400).json({ error: 'Los comentarios deben ser texto' });
   }
 
   if (tipo === 'income') {
@@ -146,7 +150,8 @@ router.post('/', (req, res) => {
     clasificacion: tipo === 'income' ? (clasificacion || null) : (clasificacion || 'variable'),
     montoA: tipo === 'income' && clasificacion === 'Mixto' ? roundCents(montoA) : null,
     montoB: tipo === 'income' && clasificacion === 'Mixto' ? roundCents(montoB) : null,
-    ivaPorcentaje: tipo === 'income' && ivaPorcentaje !== undefined && ivaPorcentaje !== null ? roundCents(ivaPorcentaje) : null
+    ivaPorcentaje: tipo === 'income' && ivaPorcentaje !== undefined && ivaPorcentaje !== null ? roundCents(ivaPorcentaje) : null,
+    ...(comments !== undefined ? { comments } : {})
   }, userId);
 
   res.status(201).json(transaction);
@@ -156,7 +161,7 @@ router.put('/:id', (req, res) => {
   const db = req.app.locals.db;
   const userId = req.session.userId;
   const { id } = req.params;
-  const { tipo, monto, titulo, categoryId, fecha, recurrente, frecuencia, fechaFin, clasificacion, montoA, montoB, ivaPorcentaje } = req.body;
+  const { tipo, monto, titulo, categoryId, fecha, recurrente, frecuencia, fechaFin, clasificacion, montoA, montoB, ivaPorcentaje, comments } = req.body;
 
   const transaction = db.findById('transactions', id, userId);
   if (!transaction) {
@@ -165,6 +170,10 @@ router.put('/:id', (req, res) => {
 
   const updates = {};
   const finalTipo = tipo !== undefined ? tipo : transaction.tipo;
+  if (comments !== undefined) {
+    if (typeof comments !== 'string') return res.status(400).json({ error: 'Los comentarios deben ser texto' });
+    updates.comments = comments;
+  }
   if (montoA !== undefined || montoB !== undefined) {
     if (finalTipo !== 'income') return res.status(400).json({ error: 'Los importes A y B solo son válidos para ingresos' });
     const finalMonto = monto !== undefined ? monto : transaction.monto;

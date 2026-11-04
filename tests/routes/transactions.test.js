@@ -53,6 +53,28 @@ describe('Transactions Routes', () => {
       expect(res.body.tipo).toBe('refund');
     });
 
+    it.each(['expense', 'income', 'refund'])('should persist arbitrary comments for a %s', async tipo => {
+      const comments = 'First line\n<script>alert("safe")</script>\n' + 'x'.repeat(10000);
+      const extra = tipo === 'income' ? {} : { categoryId };
+      const res = await agent.post('/api/transactions').send({
+        tipo, monto: 12, titulo: 'Commented transaction', fecha: '2024-03-16', comments, ...extra
+      });
+
+      expect(res.status).toBe(201);
+      expect(res.body.comments).toBe(comments);
+      const storedRes = await agent.get(`/api/transactions/${res.body.id}`);
+      expect(storedRes.body.comments).toBe(comments);
+    });
+
+    it('should leave comments absent when omitted on create', async () => {
+      const res = await agent.post('/api/transactions').send({
+        tipo: 'income', monto: 12, titulo: 'No comments', fecha: '2024-03-16'
+      });
+
+      expect(res.status).toBe(201);
+      expect(res.body).not.toHaveProperty('comments');
+    });
+
     it('should reject expense without category', async () => {
       const res = await agent.post('/api/transactions').send({
         tipo: 'expense', monto: 10, titulo: 'X'
@@ -384,6 +406,36 @@ describe('Transactions Routes', () => {
       expect(res.status).toBe(200);
       expect(res.body.titulo).toBe('New');
       expect(res.body.monto).toBe(20);
+    });
+
+    it('should preserve comments when omitted and clear them when explicitly empty', async () => {
+      const createRes = await agent.post('/api/transactions').send({
+        tipo: 'expense', monto: 10, titulo: 'Comment update', categoryId, fecha: '2024-03-15', comments: 'Keep this comment'
+      });
+
+      const omittedRes = await agent.put(`/api/transactions/${createRes.body.id}`).send({ titulo: 'Still commented' });
+      expect(omittedRes.status).toBe(200);
+      expect(omittedRes.body.comments).toBe('Keep this comment');
+
+      const clearRes = await agent.put(`/api/transactions/${createRes.body.id}`).send({ comments: '' });
+      expect(clearRes.status).toBe(200);
+      expect(clearRes.body.comments).toBe('');
+      const storedRes = await agent.get(`/api/transactions/${createRes.body.id}`);
+      expect(storedRes.body.comments).toBe('');
+    });
+
+    it('should reject non-text comments on create and update', async () => {
+      const createRes = await agent.post('/api/transactions').send({
+        tipo: 'income', monto: 10, titulo: 'Invalid comment', comments: { text: 'not a string' }
+      });
+      const validRes = await agent.post('/api/transactions').send({
+        tipo: 'income', monto: 10, titulo: 'Valid comment', comments: 'Text'
+      });
+      const updateRes = await agent.put(`/api/transactions/${validRes.body.id}`).send({ comments: 123 });
+
+      expect(createRes.status).toBe(400);
+      expect(validRes.status).toBe(201);
+      expect(updateRes.status).toBe(400);
     });
 
     it('should persist split amounts when updating an existing mixed income', async () => {

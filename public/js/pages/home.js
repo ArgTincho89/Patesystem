@@ -587,6 +587,9 @@ const HomePage = {
           tabindex: '0',
           'aria-label': `${labels[tx.tipo]}: ${tx.titulo}, ${formatearEuro(tx.monto)}. Abrir acciones`
         });
+        if (typeof tx.comments === 'string' && tx.comments.length > 0) {
+          item.title = `Comentarios: ${tx.comments}`;
+        }
         const icon = create('span', {
           className: 'transaction-icon desktop-transaction-icon',
           style: { background: `color-mix(in srgb, ${colors[tx.tipo]} 14%, transparent)`, color: colors[tx.tipo] },
@@ -740,15 +743,35 @@ const HomePage = {
     });
 
     const catName = tx.tipo === 'income' ? 'Ingreso' : (tx.tipo === 'refund' ? 'Reembolso' : (catMap[tx.categoryId]?.nombre || ''));
-    const clasifLabel = tx.clasificacion === 'fijo' ? 'Fijo' : 'Variable';
-    const clasifBadge = tx.tipo === 'expense' ? ` <span style="font-size:var(--font-xs);padding:2px 6px;border-radius:10px;background:var(--bg-hover);color:var(--text-muted);">${clasifLabel}</span>` : '';
-    Modal.show('Transacción', `
-      <p><strong>${tx.titulo}</strong></p>
-      <p style="color:var(--text-secondary); margin: 8px 0;">${catName}${clasifBadge} - ${formatFechaCorta(tx.fecha)}</p>
-      <p style="font-size:var(--font-xl); font-weight:700; color: var(--${tx.tipo === 'expense' ? 'expense' : tx.tipo === 'income' ? 'income' : 'refund'}-color);">
-        ${tx.tipo === 'expense' ? '-' : '+'}${formatearEuro(tx.monto)}
-      </p>
-    `, { footer });
+    const details = create('div');
+    details.appendChild(create('p', {}, [create('strong', { textContent: tx.titulo })]));
+    const categoryDetails = create('p', {
+      style: { color: 'var(--text-secondary)', margin: '8px 0' }
+    });
+    categoryDetails.appendChild(document.createTextNode(catName));
+    if (tx.tipo === 'expense') {
+      categoryDetails.appendChild(document.createTextNode(' '));
+      categoryDetails.appendChild(create('span', {
+        textContent: tx.clasificacion === 'fijo' ? 'Fijo' : 'Variable',
+        style: { fontSize: 'var(--font-xs)', padding: '2px 6px', borderRadius: '10px', background: 'var(--bg-hover)', color: 'var(--text-muted)' }
+      }));
+    }
+    categoryDetails.appendChild(document.createTextNode(` - ${formatFechaCorta(tx.fecha)}`));
+    details.appendChild(categoryDetails);
+    details.appendChild(create('p', {
+      textContent: `${tx.tipo === 'expense' ? '-' : '+'}${formatearEuro(tx.monto)}`,
+      style: { fontSize: 'var(--font-xl)', fontWeight: '700', color: `var(--${tx.tipo === 'expense' ? 'expense' : tx.tipo === 'income' ? 'income' : 'refund'}-color)` }
+    }));
+    if (typeof tx.comments === 'string' && tx.comments.length > 0) {
+      const comments = create('p', {
+        className: 'transaction-comments',
+        style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
+      });
+      comments.appendChild(create('strong', { textContent: 'Comentarios: ' }));
+      comments.appendChild(document.createTextNode(tx.comments));
+      details.appendChild(comments);
+    }
+    Modal.show('Transacción', details, { footer });
   },
 
   filters: {

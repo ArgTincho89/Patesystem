@@ -36,6 +36,17 @@ When('creo un gasto variable en {string} llamado {string} por {float}', async fu
   await homePage.createExpense(categoria, titulo, monto, today(), 'variable');
 });
 
+When('creo un gasto en {string} llamado {string} por {float} con comentarios {string}', async function (
+  this: PateSystemWorld,
+  categoria: string,
+  titulo: string,
+  monto: number,
+  comments: string
+) {
+  const homePage = new HomePage(this.page!);
+  await homePage.createExpense(categoria, titulo, monto, today(), 'variable', comments);
+});
+
 When('creo un reembolso en {string} llamado {string} por {float}', async function (this: PateSystemWorld, categoria: string, titulo: string, monto: number) {
   const homePage = new HomePage(this.page!);
   await homePage.createRefund(categoria, titulo, monto, today());
@@ -49,6 +60,15 @@ When('creo un gasto recurrente mensual en {string} llamado {string} por {float}'
 When('edito la transacción {string} a {string} por {float}', async function (this: PateSystemWorld, titulo: string, nuevoTitulo: string, nuevoMonto: number) {
   const homePage = new HomePage(this.page!);
   await homePage.editTransaction(titulo, nuevoTitulo, nuevoMonto);
+});
+
+When('actualizo los comentarios de {string} a {string}', async function (
+  this: PateSystemWorld,
+  titulo: string,
+  comments: string
+) {
+  const homePage = new HomePage(this.page!);
+  await homePage.editTransactionComments(titulo, comments);
 });
 
 When('elimino la transacción {string}', async function (this: PateSystemWorld, titulo: string) {
@@ -121,6 +141,24 @@ Then('el stat {string} muestra {string}', async function (this: PateSystemWorld,
 Then('no veo la transacción {string}', async function (this: PateSystemWorld, titulo: string) {
   const homePage = new HomePage(this.page!);
   await homePage.expectTransactionNotVisible(titulo);
+});
+
+Then('los comentarios de {string} se muestran en el detalle y el formulario de edición como {string}', async function (
+  this: PateSystemWorld,
+  titulo: string,
+  comments: string
+) {
+  const homePage = new HomePage(this.page!);
+  await homePage.expectTransactionCommentsInDetailAndEdit(titulo, comments);
+});
+
+Then('el tooltip de escritorio de {string} muestra los comentarios {string}', async function (
+  this: PateSystemWorld,
+  titulo: string,
+  comments: string
+) {
+  const homePage = new HomePage(this.page!);
+  await homePage.expectDesktopTransactionCommentTooltip(titulo, comments);
 });
 
 Then('el título del mes cambia', async function (this: PateSystemWorld) {
