@@ -328,9 +328,9 @@ const TransactionForm = {
         } else {
           await API.transactions.create(data);
         }
+        if (onSave) await onSave();
         Modal.hide();
         showToast(isEdit ? 'Transacción actualizada' : 'Transacción guardada');
-        if (onSave) onSave();
       } catch (err) {
         showToast(err.message, 'error');
       }
