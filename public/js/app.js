@@ -27,6 +27,14 @@ const App = {
 
     try {
       this.user = await API.auth.me();
+      try {
+        const preferences = await API.accounts.settings();
+        localStorage.setItem('pate_app_currency', preferences.appCurrency || 'EUR');
+        localStorage.setItem('pate_locale', preferences.locale || 'es-AR');
+        localStorage.setItem('pate_timezone', preferences.timezone || 'Europe/Madrid');
+      } catch (error) {
+        console.warn('No se pudieron cargar las preferencias financieras:', error.message);
+      }
       this.applyExperience();
       if (!window.location.hash || window.location.hash === '#/login') {
         Router.navigate('/home');
@@ -61,6 +69,10 @@ const App = {
     Router.register('/profile', () => {
       if (!this.user) return Router.navigate('/login');
       ProfilePage.render();
+    });
+    Router.register('/settings', (params) => {
+      if (!this.user) return Router.navigate('/login');
+      SettingsPage.render(params);
     });
     Router.register('/reset-password', (params) => LoginPage.renderReset(params));
 
@@ -123,6 +135,12 @@ const App = {
           <circle cx="12" cy="7" r="4"/>
         </svg>
         <span>Perfil</span>
+      </button>
+      <button class="navbar-item" data-route="/settings">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.34 1.88l.06.06-1.7 2.94-.08-.02a1.7 1.7 0 00-1.75.22l-.07.05h-3.4l-.04-.08a1.7 1.7 0 00-1.52-1.06h-.1l-2.94-1.7.02-.08a1.7 1.7 0 00-.22-1.75l-.05-.07v-3.4l.08-.04a1.7 1.7 0 001.06-1.52v-.1l1.7-2.94.08.02a1.7 1.7 0 001.75-.22l.07-.05h3.4l.04.08a1.7 1.7 0 001.52 1.06h.1l2.94 1.7-.02.08a1.7 1.7 0 00.22 1.75l.05.07z"/>
+        </svg>
+        <span>Configuración</span>
       </button>
     `;
 

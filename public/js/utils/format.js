@@ -1,9 +1,16 @@
 function formatearEuro(cantidad) {
-  const formatted = new Intl.NumberFormat('es-AR', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2
-  }).format(Math.abs(cantidad));
-  return `${cantidad < 0 ? '-' : ''}${formatted}€`;
+  const currency = localStorage.getItem('pate_app_currency') || 'EUR';
+  return formatearMoneda(cantidad, currency);
+}
+
+function formatearMoneda(cantidad, currency = 'EUR', locale = null) {
+  const language = locale || localStorage.getItem('pate_locale') || 'es-AR';
+  try {
+    const zeroDecimalCurrencies = ['JPY', 'KRW', 'CLP', 'PYG', 'BIF', 'DJF', 'GNF', 'KMF', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF'];
+    return new Intl.NumberFormat(language, { style: 'currency', currency, maximumFractionDigits: zeroDecimalCurrencies.includes(currency) ? 0 : 2 }).format(cantidad);
+  } catch {
+    return `${currency} ${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 }).format(cantidad)}`;
+  }
 }
 
 function parseFecha(fechaStr) {
@@ -13,7 +20,7 @@ function parseFecha(fechaStr) {
 
 function formatFechaLarga(fechaStr) {
   const date = parseFecha(fechaStr);
-  return date.toLocaleDateString('es-ES', {
+  return date.toLocaleDateString(localStorage.getItem('pate_locale') || 'es-ES', {
     weekday: 'long',
     day: 'numeric',
     month: 'long'
@@ -22,7 +29,7 @@ function formatFechaLarga(fechaStr) {
 
 function formatFechaCorta(fechaStr) {
   const date = parseFecha(fechaStr);
-  return date.toLocaleDateString('es-ES', {
+  return date.toLocaleDateString(localStorage.getItem('pate_locale') || 'es-ES', {
     day: 'numeric',
     month: 'short'
   });
@@ -31,26 +38,28 @@ function formatFechaCorta(fechaStr) {
 function formatMonth(monthStr) {
   const [year, month] = monthStr.split('-');
   const date = new Date(parseInt(year), parseInt(month) - 1);
-  const raw = date.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+  const raw = date.toLocaleDateString(localStorage.getItem('pate_locale') || 'es-ES', { month: 'long', year: 'numeric' });
   return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 
 function formatMonthLabel(monthStr) {
   const [year, month] = monthStr.split('-');
   const rawMonth = new Date(parseInt(year), parseInt(month) - 1)
-    .toLocaleDateString('es-ES', { month: 'long' });
+    .toLocaleDateString(localStorage.getItem('pate_locale') || 'es-ES', { month: 'long' });
   const monthLabel = rawMonth.charAt(0).toUpperCase() + rawMonth.slice(1);
   return `${monthLabel} ${year}`;
 }
 
 function getCurrentMonth() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  return getToday().slice(0, 7);
 }
 
 function getToday() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: localStorage.getItem('pate_timezone') || Intl.DateTimeFormat().resolvedOptions().timeZone,
+    year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(new Date()).reduce((result, part) => ({ ...result, [part.type]: part.value }), {});
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 function addMonths(monthStr, delta) {

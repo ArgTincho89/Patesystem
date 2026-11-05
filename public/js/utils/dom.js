@@ -10,7 +10,12 @@ function create(tag, attrs = {}, children = []) {
     else if (key.startsWith('on')) el.addEventListener(key.slice(2).toLowerCase(), val);
     else if (key === 'dataset') Object.assign(el.dataset, val);
     else if (key === 'style' && typeof val === 'object') Object.assign(el.style, val);
-    else el.setAttribute(key, val);
+    else if (typeof val === 'boolean') {
+      // Boolean attributes are presence-based: disabled="false" still disables.
+      if (val) el.setAttribute(key, '');
+    } else if (val === null || val === undefined) {
+      // Absent attribute: never serialize "null"/"undefined".
+    } else el.setAttribute(key, val);
   });
   children.forEach(child => {
     if (typeof child === 'string') el.appendChild(document.createTextNode(child));

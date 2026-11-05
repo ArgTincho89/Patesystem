@@ -15,6 +15,7 @@ export interface TransactionFormData {
   montoB?: number;
   ivaPorcentaje?: number;
   comments?: string;
+  accountName?: string;
   recurrent?: boolean;
   frecuencia?: 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'annual';
   indeterminado?: boolean;
@@ -42,13 +43,17 @@ export class TransactionForm {
   }
 
   async selectCategory(categoryName: string): Promise<void> {
-    const categorySelect = this.modal.locator('select.form-control').first();
+    const categorySelect = this.modal.locator('#transaction-category');
     await categorySelect.waitFor({ state: 'visible' });
     await categorySelect.selectOption({ label: categoryName });
   }
 
+  async selectAccount(accountName: string): Promise<void> {
+    await this.modal.locator('#transaction-account').selectOption({ label: accountName });
+  }
+
   async fillTitle(title: string): Promise<void> {
-    const input = this.modal.locator('input.form-control[type="text"]');
+    const input = this.modal.locator('#transaction-title');
     await input.fill(title);
   }
 
@@ -112,6 +117,9 @@ export class TransactionForm {
   async fill(data: TransactionFormData): Promise<void> {
     if (data.tipo) {
       await this.selectType(data.tipo);
+    }
+    if (data.accountName) {
+      await this.selectAccount(data.accountName);
     }
     if (data.categoryName) {
       await this.selectCategory(data.categoryName);

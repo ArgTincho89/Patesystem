@@ -1,4 +1,6 @@
 const GoalsPage = {
+  currencyCode: 'EUR',
+
   async render() {
     const content = $('#page-content');
     const navbar = $('#navbar');
@@ -8,7 +10,8 @@ const GoalsPage = {
     content.innerHTML = '<div class="loading">Cargando...</div>';
 
     try {
-      const goals = await API.goals.list();
+      const [goals, settings] = await Promise.all([API.goals.list(), API.accounts.settings()]);
+      this.currencyCode = settings.appCurrency || 'EUR';
       this.renderContent(content, goals);
     } catch (err) {
       content.innerHTML = `<div class="empty-state"><p>Error: ${err.message}</p></div>`;
@@ -81,7 +84,7 @@ const GoalsPage = {
     card.appendChild(header);
 
     const modeLabels = {
-      monto_fijo: `${formatearEuro(goal.montoFijo)}/mes`,
+      monto_fijo: `${formatearMoneda(goal.montoFijo, goal.currencyCode || 'EUR')}/mes`,
       porcentaje_salario: `${goal.porcentaje}% del salario`,
       porcentaje_ingresos_dinamico: `${goal.porcentaje}% de ingresos`
     };
@@ -164,6 +167,7 @@ const GoalsPage = {
   },
 
   async openEditModal(goal) {
+    this.currencyCode = goal.currencyCode || 'EUR';
     const body = create('div', { className: 'goal-modal-body' });
 
     const tipoGroup = this.renderTipoSelector();
@@ -409,7 +413,7 @@ const GoalsPage = {
     const tipo = $('#goal-tipo', body).value;
     const modo = $('#goal-modo', body).value;
 
-    const data = { tipo, modo };
+    const data = { tipo, modo, currencyCode: this.currencyCode };
 
     if (tipo === 'gasto_categoria') {
       const catSelect = $('#goal-category', body);
@@ -472,6 +476,7 @@ const GoalsPage = {
 
   findConflict(existingGoals, newData) {
     for (const existing of existingGoals) {
+      if ((existing.currencyCode || 'EUR') !== (newData.currencyCode || 'EUR')) continue;
       const monthsOverlap = existing.meses && existing.meses.some(m => newData.meses.includes(m));
       if (!monthsOverlap) continue;
 

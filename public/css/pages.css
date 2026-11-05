@@ -451,6 +451,126 @@
   height: 22px;
 }
 
+.account-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
+  gap: var(--space-sm);
+  margin: var(--space-md) 0 var(--space-lg);
+}
+
+.account-card {
+  min-width: 0;
+  padding: var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-secondary);
+}
+
+.account-card-heading,
+.settings-section-heading,
+.account-alert-row,
+.transfer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.account-card-name {
+  overflow-wrap: anywhere;
+  font-size: var(--font-sm);
+  font-weight: 600;
+}
+
+.account-card-currency {
+  color: var(--text-muted);
+  font-size: var(--font-xs);
+}
+
+.account-card-balance {
+  margin-top: var(--space-sm);
+  font-size: var(--font-lg);
+  font-weight: 700;
+}
+
+.account-card-compact {
+  padding: var(--space-sm);
+}
+
+.account-card-color {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.account-card-unverified,
+.account-status-note {
+  margin-top: var(--space-xs);
+  color: var(--text-muted);
+  font-size: var(--font-xs);
+}
+
+.settings-nav,
+.settings-actions,
+.settings-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.settings-nav {
+  margin-bottom: var(--space-lg);
+}
+
+.settings-nav .active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.settings-panel {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.settings-card {
+  padding: var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-secondary);
+}
+
+.settings-account-list,
+.settings-alert-list,
+.settings-transfer-list {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.account-alert-row,
+.transfer-row {
+  padding: var(--space-sm) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.account-alert-row:last-child,
+.transfer-row:last-child {
+  border-bottom: 0;
+}
+
+.account-alert-details,
+.transfer-details {
+  min-width: 0;
+}
+
+.settings-error[hidden] {
+  display: none;
+}
+
+@media (min-width: 900px) {
+  .account-card-grid {
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  }
+}
+
 .category-list {
   list-style: none;
 }

@@ -12,14 +12,14 @@ Característica: Dashboard de inicio
   Escenario: Los stats se actualizan tras ingreso, gasto y reembolso
     Cuando abro la página de inicio
     Y creo un ingreso "Sueldo" de 2000 con clasificación "A"
-    Entonces el stat "Ingresos" muestra "2.000€"
-    Y el stat "Ahorro" muestra "+2.000€"
+    Entonces el stat "Ingresos" muestra "EUR 2.000,00"
+    Y el stat "Ahorro" muestra "+EUR 2.000,00"
     Cuando creo un gasto en "Dashboard UI" llamado "Compra" por 500
-    Entonces el stat "Gastos" muestra "500€"
-    Y el stat "Ahorro" muestra "+1.500€"
+    Entonces el stat "Gastos" muestra "EUR 500,00"
+    Y el stat "Ahorro" muestra "+EUR 1.500,00"
     Cuando creo un reembolso en "Dashboard UI" llamado "Reembolso" por 100
-    Entonces el stat "Gastos" muestra "400€"
-    Y el stat "Ahorro" muestra "+1.600€"
+    Entonces el stat "Gastos" muestra "EUR 400,00"
+    Y el stat "Ahorro" muestra "+EUR 1.600,00"
     Y no hay errores críticos en la consola
 
   Escenario: Navegación prev/next actualiza mes y lista
@@ -94,8 +94,8 @@ Característica: Dashboard de inicio
     Entonces el favorito analítico de inicio es "Fijo vs Variable"
     Y la réplica favorita contiene un gráfico interactivo
     Y la réplica favorita es compacta, sin desplazamiento interno y amplía la fila KPI como máximo un 10 por ciento
-    Y la leyenda de la réplica favorita contiene "Fijo: 300€"
-    Y la leyenda de la réplica favorita contiene "Variable: 500€"
+    Y la leyenda de la réplica favorita contiene "Fijo: EUR 300,00"
+    Y la leyenda de la réplica favorita contiene "Variable: EUR 500,00"
     Cuando redimensiono el inicio al ancho de escritorio 768
     Entonces la réplica favorita es compacta, sin desplazamiento interno y amplía la fila KPI como máximo un 10 por ciento
     Y la página no tiene desbordamiento horizontal

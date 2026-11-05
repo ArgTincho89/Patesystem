@@ -68,7 +68,7 @@ export class HomePage extends BasePage {
     await form.submit(data);
   }
 
-  async createExpense(categoryName: string, titulo: string, monto: number, fecha?: string, clasificacion: 'fijo' | 'variable' = 'variable', comments?: string): Promise<void> {
+  async createExpense(categoryName: string, titulo: string, monto: number, fecha?: string, clasificacion: 'fijo' | 'variable' = 'variable', comments?: string, accountName?: string): Promise<void> {
     await this.submitTransaction({
       tipo: 'expense',
       categoryName,
@@ -77,6 +77,7 @@ export class HomePage extends BasePage {
       fecha,
       clasificacion,
       comments,
+      accountName,
     });
   }
 
@@ -224,7 +225,7 @@ export class HomePage extends BasePage {
 
   async expectIvaFavoriteStarInsideZeroValueCard(): Promise<void> {
     const source = this.page.locator('.desktop-favorite-source[data-favorite-type="iva-summary"]');
-    await expect(source).toContainText('IVA acumulado: 0€');
+    await expect(source).toContainText('IVA acumulado: EUR 0,00');
     const star = source.locator('.analytics-favorite-toggle');
     await expect(star).toBeVisible();
     const metrics = await source.evaluate(element => {
@@ -433,6 +434,15 @@ export class HomePage extends BasePage {
     const eye = this.page.locator(this.selectors.eyeToggle);
     await expect(eye).toHaveAttribute('aria-pressed', String(hidden));
     await expect(eye).toHaveAttribute('aria-label', hidden ? 'Métricas principales ocultas' : 'Métricas principales visibles');
+    const privateValues = this.page.locator('#page-content [data-public-value]');
+    const displayedValues = await privateValues.allTextContents();
+    if (hidden) {
+      expect(displayedValues.length).toBeGreaterThan(0);
+      expect(displayedValues.every(value => value === '••••••')).toBe(true);
+    } else {
+      const valuesMatch = await privateValues.evaluateAll(elements => elements.every(element => (element as HTMLElement).innerText === (element as HTMLElement).dataset.publicValue));
+      expect(valuesMatch).toBe(true);
+    }
   }
 
   async expectDesktopLayoutWithinViewport(): Promise<void> {
@@ -467,7 +477,7 @@ export class HomePage extends BasePage {
     return this.page.locator(this.selectors.monthLabel).innerText();
   }
 
-  async createIncome(titulo: string, monto: number, clasificacion: 'A' | 'B' | 'Mixto', options: { fecha?: string; montoA?: number; montoB?: number; ivaPorcentaje?: number } = {}): Promise<void> {
+  async createIncome(titulo: string, monto: number, clasificacion: 'A' | 'B' | 'Mixto', options: { fecha?: string; montoA?: number; montoB?: number; ivaPorcentaje?: number; accountName?: string } = {}): Promise<void> {
     await this.submitTransaction({
       tipo: 'income',
       titulo,
@@ -477,20 +487,22 @@ export class HomePage extends BasePage {
       montoA: options.montoA,
       montoB: options.montoB,
       ivaPorcentaje: options.ivaPorcentaje,
+      accountName: options.accountName,
     });
   }
 
-  async createRefund(categoryName: string, titulo: string, monto: number, fecha?: string): Promise<void> {
+  async createRefund(categoryName: string, titulo: string, monto: number, fecha?: string, accountName?: string): Promise<void> {
     await this.submitTransaction({
       tipo: 'refund',
       categoryName,
       titulo,
       monto,
       fecha,
+      accountName,
     });
   }
 
-  async createRecurringExpense(categoryName: string, titulo: string, monto: number, fecha?: string, clasificacion: 'fijo' | 'variable' = 'fijo'): Promise<void> {
+  async createRecurringExpense(categoryName: string, titulo: string, monto: number, fecha?: string, clasificacion: 'fijo' | 'variable' = 'fijo', accountName?: string): Promise<void> {
     await this.submitTransaction({
       tipo: 'expense',
       categoryName,
@@ -501,6 +513,7 @@ export class HomePage extends BasePage {
       recurrent: true,
       frecuencia: 'monthly',
       indeterminado: true,
+      accountName,
     });
   }
 

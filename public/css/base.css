@@ -156,6 +156,15 @@ body.desktop-mode #navbar .navbar-item[data-route="/summary"] {
   display: none;
 }
 
+@media (max-width: 540px) {
+  .navbar-item {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline: 2px;
+    font-size: 0.62rem;
+  }
+}
+
 body.desktop-mode .navbar-item {
   width: 100%;
   min-width: 0;

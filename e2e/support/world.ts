@@ -16,6 +16,8 @@ export class PateSystemWorld extends World {
   createdCategories: Map<string, any> = new Map();
   createdTransactions: Map<string, any> = new Map();
   createdGoals: Map<string, any> = new Map();
+  createdAccounts: Map<string, any> = new Map();
+  accountTotalsBeforeTransfer?: any;
   lastTransaction?: any;
 
   constructor(options: IWorldOptions) {

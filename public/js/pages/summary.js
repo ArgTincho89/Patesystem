@@ -44,6 +44,35 @@ const SummaryPage = {
       content.appendChild(statsRow);
     }
 
+    if (summary.currencyTotals?.length) {
+      const totalsCard = create('section', { className: 'settings-card currency-totals', 'aria-label': 'Totales mensuales separados por moneda' });
+      const totalsHeading = create('div', { className: 'settings-section-heading' });
+      totalsHeading.appendChild(create('h3', { textContent: 'Totales por moneda' }));
+      const privacyButton = create('button', {
+        className: 'btn btn-sm btn-ghost', type: 'button',
+        textContent: localStorage.getItem('pate_hide_income') === 'true' ? 'Mostrar importes' : 'Ocultar importes'
+      });
+      on(privacyButton, 'click', () => {
+        const hidden = localStorage.getItem('pate_hide_income') !== 'true';
+        localStorage.setItem('pate_hide_income', String(hidden));
+        $$('.currency-totals [data-public-value]').forEach(value => { value.textContent = hidden ? '••••••' : value.dataset.publicValue; });
+        privacyButton.textContent = hidden ? 'Mostrar importes' : 'Ocultar importes';
+      });
+      totalsHeading.appendChild(privacyButton);
+      totalsCard.appendChild(totalsHeading);
+      summary.currencyTotals.forEach(total => {
+        const row = create('div', { className: 'account-alert-row' });
+        row.appendChild(create('strong', { textContent: total.currency }));
+        const values = create('span', { className: 'sensitive-value' });
+        const value = `Original ${formatearMoneda(total.originalIncome, total.currency)} · Normalización ${formatearMoneda(total.normalizedIncome, total.currency)} · Representado ${formatearMoneda(total.income, total.currency)} · Gastos ${formatearMoneda(total.expenses, total.currency)} · Ahorro ${formatearMoneda(total.savings, total.currency)}`;
+        values.dataset.publicValue = value;
+        values.textContent = localStorage.getItem('pate_hide_income') === 'true' ? '••••••' : value;
+        row.appendChild(values);
+        totalsCard.appendChild(row);
+      });
+      content.appendChild(totalsCard);
+    }
+
     if (goals && goals.length > 0) {
       goals.forEach(goal => {
         const goalCard = this.renderGoalProgress(goal, summary);
@@ -195,7 +224,7 @@ const SummaryPage = {
       });
     }
 
-    if (summary.ingresos > 0) {
+    if (summary.ingresos > 0 && !summary.normalizedIncome) {
       const incomeCard = create('div', { className: 'chart-container' });
       incomeCard.dataset.analyticsGroup = 'categorias';
       incomeCard.dataset.favoriteType = 'income-split';
@@ -216,6 +245,8 @@ const SummaryPage = {
         { value: summary.ingresosA, color: '#4ECDC4', label: 'A' },
         { value: summary.ingresosB, color: '#FF6B6B', label: 'B' }
       ], 200));
+    } else if (summary.normalizedIncome) {
+      content.appendChild(create('p', { className: 'account-status-note', textContent: 'La clasificación A/B corresponde a los ingresos originales; las normalizaciones se muestran por moneda.' }));
     }
 
     const ivaBadge = this.createIvaBadge(summary);

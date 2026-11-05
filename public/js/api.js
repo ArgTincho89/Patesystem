@@ -42,11 +42,20 @@ const API = {
   },
 
   transactions: {
-    list(month) { return API.get(`/transactions?month=${month}`); },
+    list(month, accountId) {
+      const query = new URLSearchParams();
+      if (month) query.set('month', month);
+      if (accountId) query.set('accountId', accountId);
+      const params = query.toString();
+      return API.get(`/transactions${params ? `?${params}` : ''}`);
+    },
     create(data) { return API.post('/transactions', data); },
     update(id, data) { return API.put(`/transactions/${id}`, data); },
     delete(id) { return API.delete(`/transactions/${id}`); },
-    recurringTotal(month) { return API.get(`/transactions/recurring-total?month=${month}`); }
+    recurringTotal(month) { return API.get(`/transactions/recurring-total?month=${month}`); },
+    postOccurrence(id, date) { return API.post(`/transactions/${id}/occurrences/${date}/post`, {}); },
+    updateOccurrence(id, date, data) { return API.put(`/transactions/${id}/occurrences/${date}`, data); },
+    skipOccurrence(id, date) { return API.delete(`/transactions/${id}/occurrences/${date}`); }
   },
 
   summary: {
@@ -74,5 +83,30 @@ const API = {
     },
     create(data) { return API.post('/goals', data); },
     delete(id) { return API.delete(`/goals/${id}`); }
+  },
+
+  accounts: {
+    list() { return API.get('/accounts'); },
+    setup() { return API.get('/accounts/setup'); },
+    rollbackMigration() { return API.post('/accounts/migration/rollback', {}); },
+    reapplyMigration() { return API.post('/accounts/migration/reapply', {}); },
+    settings() { return API.get('/accounts/settings'); },
+    updateSettings(data) { return API.patch('/accounts/settings', data); },
+    create(data) { return API.post('/accounts', data); },
+    update(id, data) { return API.put(`/accounts/${id}`, data); },
+    archive(id) { return API.post(`/accounts/${id}/archive`, {}); },
+    delete(id) { return API.delete(`/accounts/${id}`); },
+    reconcile(id, data) { return API.post(`/accounts/${id}/reconcile`, data); },
+    reconciliation(id) { return API.get(`/accounts/${id}/reconciliation`); },
+    forecast(id) { return API.get(`/accounts/${id}/forecast`); },
+    alerts() { return API.get('/accounts/alerts'); }
+  },
+
+  transfers: {
+    list() { return API.get('/transfers'); },
+    create(data) { return API.post('/transfers', data); },
+    update(id, data) { return API.put(`/transfers/${id}`, data); },
+    post(id, data = {}) { return API.post(`/transfers/${id}/post`, data); },
+    delete(id) { return API.delete(`/transfers/${id}`); }
   }
 };

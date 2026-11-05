@@ -279,14 +279,14 @@ Then('la página no tiene desbordamiento horizontal', async function (this: Pate
 Then('el tooltip del gráfico {string} muestra datos de euros y porcentajes', async function (this: PateSystemWorld, label: string) {
   const homePage = new HomePage(this.page!);
   const tooltip = await homePage.hoverChartPoint(label);
-  expect(tooltip).toMatch(/\d[\d.,]*\s?€/);
+  expect(tooltip).toMatch(/(?:[A-Z]{3}\s?\d[\d.,]*|\d[\d.,]*\s?€)/);
   expect(tooltip).toMatch(/\d[\d.,]*%/);
 });
 
 Then('el tooltip del gráfico {string} muestra un valor en euros', async function (this: PateSystemWorld, label: string) {
   const homePage = new HomePage(this.page!);
   const tooltip = await homePage.hoverChartPoint(label);
-  expect(tooltip).toMatch(/\d[\d.,]*\s?€/);
+  expect(tooltip).toMatch(/(?:[A-Z]{3}\s?\d[\d.,]*|\d[\d.,]*\s?€)/);
 });
 
 Then('el tooltip del gráfico {string} muestra porcentajes', async function (this: PateSystemWorld, label: string) {
