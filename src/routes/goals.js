@@ -1,5 +1,6 @@
 const express = require('express');
 const { requireAuth } = require('../middleware/auth');
+const ledger = require('../services/account-ledger');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -12,13 +13,15 @@ router.get('/', (req, res) => {
   const userId = req.session.userId;
   const { month } = req.query;
 
-  let goals = db.findAll('goals', userId);
+  let goals = db.findAll('goals', userId).map(goal => ({ ...goal, currencyCode: goal.currencyCode || 'EUR' }));
 
   if (month) {
     if (!/^\d{4}-\d{2}$/.test(month)) {
       return res.status(400).json({ error: 'Formato de mes inválido' });
     }
-    goals = goals.filter(g => g.meses && g.meses.includes(month));
+    ledger.ensureSetup(db, userId);
+    const currency = ledger.getSettings(db, userId).appCurrency || 'EUR';
+    goals = goals.filter(g => g.currencyCode === currency && g.meses && g.meses.includes(month));
   }
 
   res.json(goals);
@@ -28,6 +31,9 @@ router.post('/', (req, res) => {
   const db = req.app.locals.db;
   const userId = req.session.userId;
   const { tipo, modo, montoFijo, porcentaje, salarioEstimado, categoryId, categoryName, meses } = req.body;
+  ledger.ensureSetup(db, userId);
+  const currencyCode = req.body.currencyCode || ledger.getSettings(db, userId).appCurrency || 'EUR';
+  if (!ledger.CURRENCIES.has(currencyCode)) return res.status(400).json({ error: 'Moneda de meta no válida' });
 
   if (!tipo || !VALID_TIPOS.includes(tipo)) {
     return res.status(400).json({ error: `Tipo inválido. Debe ser: ${VALID_TIPOS.join(', ')}` });
@@ -73,11 +79,12 @@ router.post('/', (req, res) => {
     userId,
     tipo,
     modo,
+    currencyCode,
     categoryId: categoryId || undefined,
     categoryName: categoryName || undefined,
-    montoFijo: montoFijo != null ? Math.round(montoFijo * 100) / 100 : undefined,
+    montoFijo: montoFijo != null ? ledger.fromMinorUnits(ledger.toMinorUnits(montoFijo, currencyCode) || 0, currencyCode) : undefined,
     porcentaje: porcentaje != null ? Math.round(porcentaje * 100) / 100 : undefined,
-    salarioEstimado: salarioEstimado != null ? Math.round(salarioEstimado * 100) / 100 : undefined,
+    salarioEstimado: salarioEstimado != null ? ledger.fromMinorUnits(ledger.toMinorUnits(salarioEstimado, currencyCode) || 0, currencyCode) : undefined,
     meses
   }, userId);
 

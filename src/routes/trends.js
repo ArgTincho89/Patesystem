@@ -1,7 +1,7 @@
 const express = require('express');
 const { requireAuth } = require('../middleware/auth');
-const { getMonthTransactions } = require('../utils/recurring');
 const { getIncomeBreakdown, getIncomePercentages, getIncomeIva, roundCents } = require('../utils/income');
+const ledger = require('../services/account-ledger');
 
 const router = express.Router();
 
@@ -17,6 +17,9 @@ router.get('/', (req, res) => {
   }
 
   const transactions = db.findAll('transactions', userId);
+  ledger.ensureSetup(db, userId);
+  const activeCurrency = ledger.getSettings(db, userId).appCurrency || 'EUR';
+  const today = ledger.localDateForUser(db, userId);
   const categories = db.findAll('categories', userId);
 
   const months = [];
@@ -38,12 +41,20 @@ router.get('/', (req, res) => {
   }
 
   const monthlyData = months.map(month => {
-    const monthTx = getMonthTransactions(transactions, month);
+    const allMonthTx = ledger.getMonthMovements(db, userId, transactions, month).filter(tx =>
+      (!tx.isRecurringInstance || tx.occurrenceStatus === 'posted') && (!tx.recurrente || tx.fecha <= today)
+    );
+    const monthTx = allMonthTx.filter(tx => ledger.accountForMovement(db, userId, tx)?.currency === activeCurrency);
+    const currencyTotals = ledger.incomeByCurrency(db, userId, transactions, month);
+    const selectedTotals = currencyTotals[activeCurrency] || { incomeMinor: 0, expensesMinor: 0, refundsMinor: 0, savingsMinor: 0 };
+    const factor = 10 ** ledger.currencyPrecision(activeCurrency);
 
     let ingresos = 0;
     let ingresosA = 0;
     let ingresosB = 0;
-    let ivaAcumuladoMes = 0;
+    let ingresosAMinor = 0;
+    let ingresosBMinor = 0;
+    let ivaAcumuladoMinor = 0;
     let gastos = 0;
     let reembolsos = 0;
     const porCategoria = {};
@@ -54,6 +65,8 @@ router.get('/', (req, res) => {
         nombre: cat.nombre,
         color: cat.color,
         parentId: cat.parentId || null,
+        gastosMinor: 0,
+        reembolsosMinor: 0,
         gastos: 0,
         reembolsos: 0,
         neto: 0
@@ -61,30 +74,40 @@ router.get('/', (req, res) => {
     });
 
     monthTx.forEach(t => {
+      const amountMinor = Number.isSafeInteger(t.amountMinor) ? t.amountMinor : (ledger.toMinorUnits(t.monto, activeCurrency) || 0);
       if (t.tipo === 'income') {
-        ingresos += t.monto;
         const breakdown = getIncomeBreakdown(t);
-        ingresosA += breakdown.a;
-        ingresosB += breakdown.b;
-        ivaAcumuladoMes += getIncomeIva(t);
+        ingresosAMinor += ledger.toMinorUnits(breakdown.a, activeCurrency) || 0;
+        ingresosBMinor += ledger.toMinorUnits(breakdown.b, activeCurrency) || 0;
+        ivaAcumuladoMinor += ledger.toMinorUnits(getIncomeIva(t), activeCurrency) || 0;
       } else if (t.tipo === 'expense') {
-        gastos += t.monto;
         if (porCategoria[t.categoryId]) {
-          porCategoria[t.categoryId].gastos += t.monto;
+          porCategoria[t.categoryId].gastosMinor += amountMinor;
         }
       } else if (t.tipo === 'refund') {
-        reembolsos += t.monto;
         if (porCategoria[t.categoryId]) {
-          porCategoria[t.categoryId].reembolsos += t.monto;
+          porCategoria[t.categoryId].reembolsosMinor += amountMinor;
         }
       }
     });
 
-    Object.values(porCategoria).forEach(cat => {
-      cat.neto = Math.round((cat.gastos - cat.reembolsos) * 100) / 100;
+    db.findAll('transfers', userId).filter(item => item.status === 'posted' && item.feeMinor && (item.postedAt || item.fecha)?.startsWith(month) && item.fromCurrency === activeCurrency).forEach(item => {
+      if (porCategoria[item.feeCategoryId]) porCategoria[item.feeCategoryId].gastosMinor += item.feeMinor;
     });
 
-    const gastosNetos = gastos - reembolsos;
+    Object.values(porCategoria).forEach(cat => {
+      cat.gastos = cat.gastosMinor / factor;
+      cat.reembolsos = cat.reembolsosMinor / factor;
+      cat.neto = (cat.gastosMinor - cat.reembolsosMinor) / factor;
+    });
+
+    ingresos = selectedTotals.incomeMinor / factor;
+    gastos = selectedTotals.expensesMinor / factor;
+    reembolsos = selectedTotals.refundsMinor / factor;
+    ingresosA = ingresosAMinor / factor;
+    ingresosB = ingresosBMinor / factor;
+    const gastosNetosSeleccionados = (selectedTotals.expensesMinor - selectedTotals.refundsMinor) / factor;
+    const normalizedIncome = selectedTotals.normalizedIncomeMinor / factor;
     const incomePercentages = getIncomePercentages(ingresosA, ingresosB);
 
     return {
@@ -100,12 +123,24 @@ router.get('/', (req, res) => {
          porcentajeA: incomePercentages.porcentajeA,
          porcentajeB: incomePercentages.porcentajeB
        },
-       ivaAcumulado: roundCents(ivaAcumuladoMes),
-      gastos: Math.round(gastos * 100) / 100,
-      reembolsos: Math.round(reembolsos * 100) / 100,
-      gastosNetos: Math.round(gastosNetos * 100) / 100,
-      ahorro: Math.round((ingresos - gastosNetos) * 100) / 100,
-      porCategoria: Object.values(porCategoria).filter(c => c.gastos > 0 || c.reembolsos > 0)
+        ivaAcumulado: ledger.fromMinorUnits(ivaAcumuladoMinor, activeCurrency),
+       gastos: Math.round(gastos * 100) / 100,
+       reembolsos: Math.round(reembolsos * 100) / 100,
+       gastosNetos: Math.round(gastosNetosSeleccionados * 100) / 100,
+       ahorro: Math.round((ingresos - gastosNetosSeleccionados) * 100) / 100,
+       activeCurrency,
+       normalizedIncome,
+       currencyTotals: Object.values(currencyTotals).map(total => ({
+         currency: total.currency,
+         income: total.incomeMinor / (10 ** ledger.currencyPrecision(total.currency)),
+         expenses: total.expensesMinor / (10 ** ledger.currencyPrecision(total.currency)),
+         refunds: total.refundsMinor / (10 ** ledger.currencyPrecision(total.currency)),
+         savings: total.savingsMinor / (10 ** ledger.currencyPrecision(total.currency))
+       })),
+        porCategoria: Object.values(porCategoria).filter(c => c.gastos > 0 || c.reembolsos > 0).map(cat => {
+          const { gastosMinor, reembolsosMinor, ...publicCategory } = cat;
+          return publicCategory;
+        })
     };
   });
 

@@ -1,7 +1,7 @@
 const express = require('express');
 const { requireAuth } = require('../middleware/auth');
-const { getMonthTransactions } = require('../utils/recurring');
-const { getIncomeBreakdown, getIncomePercentages, getIncomeIva, roundCents } = require('../utils/income');
+const { getIncomeBreakdown, getIncomePercentages, getIncomeIva, roundCents, percentOf } = require('../utils/income');
+const ledger = require('../services/account-ledger');
 
 const router = express.Router();
 
@@ -17,16 +17,28 @@ router.get('/', (req, res) => {
   }
 
   const transactions = db.findAll('transactions', userId);
-  const monthTransactions = getMonthTransactions(transactions, month);
+  ledger.ensureSetup(db, userId);
+  const settings = ledger.getSettings(db, userId);
+  const appCurrency = settings?.appCurrency || 'EUR';
+  const today = ledger.localDateForUser(db, userId);
+  const monthTransactions = ledger.getMonthMovements(db, userId, transactions, month).filter(transaction =>
+    (!transaction.isRecurringInstance || transaction.occurrenceStatus === 'posted') &&
+    (!transaction.recurrente || transaction.fecha <= today)
+  );
+  const currencyTransactions = monthTransactions.filter(transaction => ledger.accountForMovement(db, userId, transaction)?.currency === appCurrency);
 
   let totalIngresos = 0;
   let totalIngresosA = 0;
   let totalIngresosB = 0;
-  let totalIvaAcumulado = 0;
+  let totalIngresosAMinor = 0;
+  let totalIngresosBMinor = 0;
+  let totalIvaMinor = 0;
   let totalGastos = 0;
   let totalReembolsos = 0;
   let totalFijos = 0;
   let totalVariables = 0;
+  let totalFijosMinor = 0;
+  let totalVariablesMinor = 0;
 
   const porCategoria = {};
 
@@ -40,52 +52,78 @@ router.get('/', (req, res) => {
       nombre: cat.nombre,
       color: cat.color,
       parentId: cat.parentId || null,
+      gastosMinor: 0,
+      reembolsosMinor: 0,
       gastos: 0,
       reembolsos: 0,
       neto: 0
     };
   });
 
-  monthTransactions.forEach(t => {
+  currencyTransactions.forEach(t => {
+    const amountMinor = Number.isSafeInteger(t.amountMinor) ? t.amountMinor : (ledger.toMinorUnits(t.monto, appCurrency) || 0);
     if (t.tipo === 'income') {
-      totalIngresos += t.monto;
       const breakdown = getIncomeBreakdown(t);
-      totalIngresosA += breakdown.a;
-      totalIngresosB += breakdown.b;
-      totalIvaAcumulado += getIncomeIva(t);
+      totalIngresosAMinor += ledger.toMinorUnits(breakdown.a, appCurrency) || 0;
+      totalIngresosBMinor += ledger.toMinorUnits(breakdown.b, appCurrency) || 0;
+      totalIvaMinor += ledger.toMinorUnits(getIncomeIva(t), appCurrency) || 0;
     } else if (t.tipo === 'expense') {
-      totalGastos += t.monto;
       if (t.clasificacion === 'fijo') {
-        totalFijos += t.monto;
+        totalFijosMinor += amountMinor;
       } else {
-        totalVariables += t.monto;
+        totalVariablesMinor += amountMinor;
       }
       if (porCategoria[t.categoryId]) {
-        porCategoria[t.categoryId].gastos += t.monto;
+        porCategoria[t.categoryId].gastosMinor += amountMinor;
       }
     } else if (t.tipo === 'refund') {
-      totalReembolsos += t.monto;
       if (porCategoria[t.categoryId]) {
-        porCategoria[t.categoryId].reembolsos += t.monto;
+        porCategoria[t.categoryId].reembolsosMinor += amountMinor;
       }
     }
   });
 
-  const gastosNetos = totalGastos - totalReembolsos;
-  const ahorro = totalIngresos - gastosNetos;
+  const postedFees = db.findAll('transfers', userId).filter(item => item.status === 'posted' && item.feeMinor && (item.postedAt || item.fecha)?.startsWith(month) && item.fromCurrency === appCurrency);
+  postedFees.forEach(item => {
+    if (porCategoria[item.feeCategoryId]) porCategoria[item.feeCategoryId].gastosMinor += item.feeMinor;
+    totalVariablesMinor += item.feeMinor;
+  });
+
+  const currencyTotals = ledger.incomeByCurrency(db, userId, transactions, month);
+  const selectedTotals = currencyTotals[appCurrency] || {
+    currency: appCurrency, originalIncomeMinor: 0, normalizedIncomeMinor: 0, incomeMinor: 0,
+    expensesMinor: 0, refundsMinor: 0, savingsMinor: 0
+  };
+  const factor = 10 ** ledger.currencyPrecision(appCurrency);
+  totalIngresos = selectedTotals.incomeMinor / factor;
+  totalGastos = selectedTotals.expensesMinor / factor;
+  totalReembolsos = selectedTotals.refundsMinor / factor;
+  const normalizedIncome = selectedTotals.normalizedIncomeMinor / factor;
+  const gastosNetosMinor = selectedTotals.expensesMinor - selectedTotals.refundsMinor;
+  const ahorroMinor = selectedTotals.incomeMinor - gastosNetosMinor;
+  const gastosNetos = gastosNetosMinor / factor;
+  const ahorro = ahorroMinor / factor;
+  totalIngresosA = totalIngresosAMinor / factor;
+  totalIngresosB = totalIngresosBMinor / factor;
+  totalFijos = totalFijosMinor / factor;
+  totalVariables = totalVariablesMinor / factor;
   const incomePercentages = getIncomePercentages(totalIngresosA, totalIngresosB);
 
   Object.values(porCategoria).forEach(cat => {
-    cat.neto = Math.round((cat.gastos - cat.reembolsos) * 100) / 100;
+    cat.gastos = cat.gastosMinor / factor;
+    cat.reembolsos = cat.reembolsosMinor / factor;
+    cat.neto = (cat.gastosMinor - cat.reembolsosMinor) / factor;
   });
 
   Object.values(porCategoria).forEach(cat => {
     if (!cat.parentId) {
       const children = Object.values(porCategoria).filter(c => c.parentId === cat.categoryId);
       children.forEach(child => {
-        cat.gastos += child.gastos;
-        cat.reembolsos += child.reembolsos;
-        cat.neto = Math.round((cat.gastos - cat.reembolsos) * 100) / 100;
+        cat.gastosMinor += child.gastosMinor;
+        cat.reembolsosMinor += child.reembolsosMinor;
+        cat.gastos = cat.gastosMinor / factor;
+        cat.reembolsos = cat.reembolsosMinor / factor;
+        cat.neto = (cat.gastosMinor - cat.reembolsosMinor) / factor;
       });
     }
   });
@@ -102,29 +140,35 @@ router.get('/', (req, res) => {
     }
   });
 
+  const stripMinorFields = cat => {
+    const { gastosMinor, reembolsosMinor, ...publicCategory } = cat;
+    return publicCategory;
+  };
   const parentsWithChildren = [];
   categoriasOrdenadas.filter(c => !c.parentId).forEach(cat => {
-    parentsWithChildren.push({ ...cat, children: childMap[cat.categoryId] || [] });
+    parentsWithChildren.push({ ...stripMinorFields(cat), children: (childMap[cat.categoryId] || []).map(stripMinorFields) });
   });
 
   Object.keys(childMap).forEach(parentId => {
     if (!parentsWithChildren.find(p => p.categoryId === parentId)) {
       const parentData = porCategoria[parentId];
       if (parentData) {
-        parentsWithChildren.push({ ...parentData, children: childMap[parentId] });
+         parentsWithChildren.push({ ...stripMinorFields(parentData), children: childMap[parentId].map(stripMinorFields) });
       }
     }
   });
 
-  const goals = db.findAll('goals', userId).filter(g => g.meses && g.meses.includes(month));
+  const goals = db.findAll('goals', userId).filter(g =>
+    g.meses && g.meses.includes(month) && (g.currencyCode || 'EUR') === appCurrency
+  );
   const metas = goals.map(g => {
     let meta = 0;
     if (g.modo === 'monto_fijo') {
-      meta = g.montoFijo || 0;
+      meta = ledger.fromMinorUnits(ledger.toMinorUnits(g.montoFijo || 0, appCurrency) || 0, appCurrency);
     } else if (g.modo === 'porcentaje_salario') {
-      meta = roundCents((g.salarioEstimado || 0) * (g.porcentaje || 0) / 100);
+      meta = percentOf(g.salarioEstimado || 0, g.porcentaje || 0);
     } else if (g.modo === 'porcentaje_ingresos_dinamico') {
-      meta = roundCents(totalIngresos * (g.porcentaje || 0) / 100);
+      meta = percentOf(totalIngresos, g.porcentaje || 0);
     }
 
     let progresoActual = 0;
@@ -141,8 +185,8 @@ router.get('/', (req, res) => {
       id: g.id,
       tipo: g.tipo,
       modo: g.modo,
-      meta: Math.round(meta * 100) / 100,
-      progresoActual: Math.round(progresoActual * 100) / 100,
+      meta: ledger.fromMinorUnits(ledger.toMinorUnits(meta, appCurrency) || 0, appCurrency),
+      progresoActual: ledger.fromMinorUnits(ledger.toMinorUnits(progresoActual, appCurrency) || 0, appCurrency),
       categoryId: g.categoryId || null,
       categoryName: g.categoryName || null
     };
@@ -150,7 +194,7 @@ router.get('/', (req, res) => {
 
   res.json({
     month,
-    ingresos: roundCents(totalIngresos),
+    ingresos: totalIngresos,
     ingresosA: roundCents(totalIngresosA),
     ingresosB: roundCents(totalIngresosB),
     porcentajeA: incomePercentages.porcentajeA,
@@ -161,27 +205,39 @@ router.get('/', (req, res) => {
       porcentajeA: incomePercentages.porcentajeA,
       porcentajeB: incomePercentages.porcentajeB
     },
-    ivaAcumulado: roundCents(totalIvaAcumulado),
-    gastos: Math.round(totalGastos * 100) / 100,
-    reembolsos: Math.round(totalReembolsos * 100) / 100,
-    gastosNetos: Math.round(gastosNetos * 100) / 100,
-    ahorro: Math.round(ahorro * 100) / 100,
-    fijos: Math.round(totalFijos * 100) / 100,
-    variables: Math.round(totalVariables * 100) / 100,
+    ivaAcumulado: ledger.fromMinorUnits(totalIvaMinor, appCurrency),
+    gastos: totalGastos,
+    reembolsos: totalReembolsos,
+    gastosNetos,
+    ahorro,
+    normalizedIncome,
+    fijos: totalFijos,
+    variables: totalVariables,
     porCategoria: parentsWithChildren,
-    metas
+    metas,
+    activeCurrency: appCurrency,
+    currencyTotals: Object.values(currencyTotals).map(total => ({
+      currency: total.currency,
+      originalIncome: total.originalIncomeMinor / (10 ** ledger.currencyPrecision(total.currency)),
+      normalizedIncome: total.normalizedIncomeMinor / (10 ** ledger.currencyPrecision(total.currency)),
+      income: total.incomeMinor / (10 ** ledger.currencyPrecision(total.currency)),
+      expenses: total.expensesMinor / (10 ** ledger.currencyPrecision(total.currency)),
+      refunds: total.refundsMinor / (10 ** ledger.currencyPrecision(total.currency)),
+      savings: total.savingsMinor / (10 ** ledger.currencyPrecision(total.currency))
+    }))
   });
 });
 
 const VALID_COMPARE = [1, 3, 6, 12];
 
-function getCumulativeDaily(transactions, month) {
+function getCumulativeDaily(transactions, month, currency) {
   const dailyTotals = {};
   let maxDay = 0;
   transactions.forEach(t => {
     if (t.tipo === 'expense' || t.tipo === 'refund') {
       const day = parseInt(t.fecha.split('-')[2], 10);
-      const amount = t.tipo === 'refund' ? -t.monto : t.monto;
+      const amountMinor = Number.isSafeInteger(t.amountMinor) ? t.amountMinor : (ledger.toMinorUnits(t.monto, currency) || 0);
+      const amount = t.tipo === 'refund' ? -amountMinor : amountMinor;
       dailyTotals[day] = (dailyTotals[day] || 0) + amount;
       if (day > maxDay) maxDay = day;
     }
@@ -195,7 +251,7 @@ function getCumulativeDaily(transactions, month) {
     if (dailyTotals[d]) {
       cumulative += dailyTotals[d];
     }
-    result.push({ day: d, cumulative: Math.round(cumulative * 100) / 100 });
+    result.push({ day: d, cumulative: ledger.fromMinorUnits(cumulative, currency) });
   }
   return result;
 }
@@ -221,8 +277,18 @@ router.get('/burn-rate', (req, res) => {
   }
 
   const allTransactions = db.findAll('transactions', userId);
-  const currentMonthTransactions = getMonthTransactions(allTransactions, month);
-  const currentMonth = getCumulativeDaily(currentMonthTransactions, month);
+  ledger.ensureSetup(db, userId);
+  const appCurrency = ledger.getSettings(db, userId).appCurrency || 'EUR';
+  const today = ledger.localDateForUser(db, userId);
+  const onlyActiveCurrency = list => list.filter(tx =>
+    (!tx.isRecurringInstance || tx.occurrenceStatus === 'posted') &&
+    (!tx.recurrente || tx.fecha <= today) && ledger.accountForMovement(db, userId, tx)?.currency === appCurrency
+  );
+  const withPostedFees = (list, selectedMonth) => list.concat(db.findAll('transfers', userId)
+    .filter(transfer => transfer.status === 'posted' && transfer.feeMinor && (transfer.postedAt || transfer.fecha)?.startsWith(selectedMonth) && transfer.fromCurrency === appCurrency)
+    .map(transfer => ({ tipo: 'expense', fecha: transfer.postedAt || transfer.fecha, amountMinor: transfer.feeMinor, currencyCode: appCurrency })));
+  const currentMonthTransactions = withPostedFees(onlyActiveCurrency(ledger.getMonthMovements(db, userId, allTransactions, month)), month);
+  const currentMonth = getCumulativeDaily(currentMonthTransactions, month, appCurrency);
 
   const [year, m] = month.split('-').map(Number);
   const historical = [];
@@ -234,14 +300,14 @@ router.get('/burn-rate', (req, res) => {
     while (histMonth <= 0) { histMonth += 12; histYear--; }
     const histMonthStr = `${histYear}-${String(histMonth).padStart(2, '0')}`;
     historicalMonths.push(histMonthStr);
-    const histTx = getMonthTransactions(allTransactions, histMonthStr);
-    const histDaily = getCumulativeDaily(histTx, histMonthStr);
+    const histTx = withPostedFees(onlyActiveCurrency(ledger.getMonthMovements(db, userId, allTransactions, histMonthStr)), histMonthStr);
+    const histDaily = getCumulativeDaily(histTx, histMonthStr, appCurrency);
     histDaily.forEach(d => {
       historical.push({ ...d, month: histMonthStr });
     });
   }
 
-  const currentDay = new Date().getDate();
+  const currentDay = Number(ledger.localDateForUser(db, userId).split('-')[2]);
   const currentEntry = currentMonth.find(d => d.day === currentDay) || { cumulative: 0 };
   const currentSpent = currentEntry.cumulative;
 

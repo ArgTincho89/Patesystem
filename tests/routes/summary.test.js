@@ -263,15 +263,27 @@ describe('Summary Routes', () => {
     });
 
     it('should include recurring instances in burn rate', async () => {
-      await agent.post('/api/transactions').send({
+      const recurring = await agent.post('/api/transactions').send({
         tipo: 'expense', monto: 200, titulo: 'Recurring Rent', categoryId,
         fecha: '2024-10-01', recurrente: true, frecuencia: 'monthly'
       });
+      await agent.post(`/api/transactions/${recurring.body.id}/occurrences/2024-10-01/post`).send({});
 
       const res = await agent.get('/api/summary/burn-rate?month=2024-10&compare=1');
       expect(res.status).toBe(200);
       const day1 = res.body.currentMonth.find(d => d.day === 1);
       expect(day1.cumulative).toBe(200);
+    });
+
+    it('should keep an unposted future recurring occurrence out of monthly totals', async () => {
+      const response = await agent.post('/api/transactions').send({
+        tipo: 'expense', monto: 200, titulo: 'Scheduled Rent', categoryId,
+        fecha: '2030-10-01', recurrente: true, frecuencia: 'monthly'
+      });
+      expect(response.status).toBe(201);
+      const summary = await agent.get('/api/summary?month=2030-10');
+      expect(summary.body.gastos).toBe(0);
+      expect(summary.body.gastosNetos).toBe(0);
     });
 
     it('should return empty currentMonth when no expenses', async () => {
