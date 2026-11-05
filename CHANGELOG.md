@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.11.17] - 2026-11-05
+
+### Added
+- Configuración de cuentas: cuentas múltiples con moneda propia, saldo independiente y cuenta principal.
+- Transferencias y conversiones entre cuentas, con comisión opcional contabilizada una sola vez.
+- Resumen, tendencias, objetivos y proyecciones calculados por moneda.
+- Alertas internas de saldo bajo con recálculo diario y al abrir la aplicación.
+- Migración idempotente: el histórico existente queda asociado a la cuenta principal en EUR sin reescribir importes.
+
+### Changed
+- Los movimientos heredan la moneda de su cuenta; la moneda principal solo actúa como valor por defecto.
+- La versión mostrada en el login se lee del `package.json` desplegado en lugar de un archivo estático.
+
 ## [1.11.2] - 2026-08-23
 
 ### Changed

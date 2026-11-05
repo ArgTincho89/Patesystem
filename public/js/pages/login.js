@@ -5,13 +5,23 @@ const LoginPage = {
     navbar.style.display = 'none';
     content.style.paddingBottom = 'var(--space-xl)';
 
-    let versionData = { version: '1.11.2' };
+    let versionData = { version: '' };
     try {
       const res = await fetch('/version.json');
       versionData = await res.json();
     } catch {}
 
     const CHANGELOG = [
+      {
+        v: '1.11.17', date: '05/11/2026',
+        items: [
+          'Configuración de cuentas: cuentas múltiples con moneda propia y saldo independiente',
+          'Transferencias y conversiones entre cuentas, con comisión opcional',
+          'Resumen, tendencias y objetivos calculados por moneda',
+          'Alertas internas de saldo bajo con recálculo diario',
+          'Migración automática: el histórico existente queda en la cuenta principal en EUR'
+        ]
+      },
       {
         v: '1.11.2', date: '23/08/2026',
         items: [
@@ -304,7 +314,7 @@ const LoginPage = {
           </form>
           <div class="version-section">
             <button type="button" class="version-toggle" id="version-toggle">
-              v${versionData.version}
+              ${versionData.version ? `v${versionData.version}` : ''}
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="6 9 12 15 18 9"/></svg>
             </button>
             <div class="version-changelog" id="version-changelog">

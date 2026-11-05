@@ -4,6 +4,7 @@ const helmet = require('helmet');
 const cors = require('cors');
 const path = require('path');
 const config = require('./config');
+const { version } = require('../package.json');
 const JsonDB = require('./db/jsondb');
 const { errorHandler } = require('./middleware/errorHandler');
 
@@ -53,6 +54,8 @@ app.use('/api/accounts', accountRoutes);
 app.use('/api/transfers', transferRoutes);
 
 app.get('/health', (req, res) => res.status(200).json({ status: 'ok' }));
+
+app.get('/version.json', (req, res) => res.json({ version }));
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
