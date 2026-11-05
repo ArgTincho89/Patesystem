@@ -203,6 +203,21 @@ describe('JsonDB', () => {
     });
   });
 
+  describe('replace collection', () => {
+    it('atomically replaces one user-scoped collection without changing another user', () => {
+      const first = db.createUser({ email: 'replace-a@test.com', password: 'x', nombre: 'A' });
+      const second = db.createUser({ email: 'replace-b@test.com', password: 'x', nombre: 'B' });
+      db.create('accounts', { nombre: 'Old account' }, first.id);
+      db.create('accounts', { nombre: 'Other user account' }, second.id);
+
+      db.replace('accounts', first.id, [{ id: 'replacement', nombre: 'New account' }]);
+
+      expect(db.findAll('accounts', first.id)).toEqual([{ id: 'replacement', nombre: 'New account' }]);
+      expect(db.findAll('accounts', second.id).map(account => account.nombre)).toEqual(['Other user account']);
+      expect(() => db.replace('accounts', first.id, {})).toThrow(TypeError);
+    });
+  });
+
   describe('findById', () => {
     it('should find an item by id', () => {
       const user = db.createUser({ email: 'findid@test.com', password: 'x', nombre: 'A' });

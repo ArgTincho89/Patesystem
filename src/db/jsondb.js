@@ -119,6 +119,11 @@ class JsonDB {
     return true;
   }
 
+  replace(collection, userId, data) {
+    if (!Array.isArray(data)) throw new TypeError('Collection data must be an array');
+    this._writeCollection(collection, userId, data.map(item => ({ ...item })));
+  }
+
   query(collection, userId, predicate) {
     const data = this._readCollection(collection, userId);
     return data.filter(predicate).map(item => ({ ...item }));

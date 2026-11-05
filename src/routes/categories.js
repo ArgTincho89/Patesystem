@@ -94,7 +94,8 @@ router.delete('/:id', (req, res) => {
 
   const transactions = db.findAll('transactions', userId);
   const hasTransactions = transactions.some(t => t.categoryId === id);
-  if (hasTransactions) {
+  const hasTransferFees = db.findAll('transfers', userId).some(transfer => transfer.feeCategoryId === id && transfer.feeMinor > 0);
+  if (hasTransactions || hasTransferFees) {
     return res.status(409).json({ error: 'No se puede eliminar: tiene transacciones asociadas' });
   }
 

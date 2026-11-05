@@ -13,6 +13,8 @@ const transactionRoutes = require('./routes/transactions');
 const summaryRoutes = require('./routes/summary');
 const trendsRoutes = require('./routes/trends');
 const goalRoutes = require('./routes/goals');
+const accountRoutes = require('./routes/accounts');
+const transferRoutes = require('./routes/transfers');
 
 const app = express();
 
@@ -47,6 +49,8 @@ app.use('/api/transactions', transactionRoutes);
 app.use('/api/summary', summaryRoutes);
 app.use('/api/trends', trendsRoutes);
 app.use('/api/goals', goalRoutes);
+app.use('/api/accounts', accountRoutes);
+app.use('/api/transfers', transferRoutes);
 
 app.get('/health', (req, res) => res.status(200).json({ status: 'ok' }));
 
