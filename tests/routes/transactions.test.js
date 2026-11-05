@@ -356,6 +356,32 @@ describe('Transactions Routes', () => {
       expect(annual.length).toBe(1);
     });
 
+    it('should post each recurrence once and preserve prior occurrences when editing the series forward', async () => {
+      const created = await agent.post('/api/transactions').send({
+        tipo: 'expense', monto: 100, titulo: 'Versioned rent', categoryId,
+        fecha: '2010-01-01', recurrente: true, frecuencia: 'monthly'
+      });
+      const firstPost = await agent.post(`/api/transactions/${created.body.id}/occurrences/2010-03-01/post`).send({});
+      const repeatedPost = await agent.post(`/api/transactions/${created.body.id}/occurrences/2010-03-01/post`).send({});
+      const update = await agent.put(`/api/transactions/${created.body.id}`).send({
+        monto: 150, titulo: 'Versioned rent', categoryId, fecha: '2010-01-01',
+        recurrente: true, frecuencia: 'monthly', effectiveFromDate: '2010-04-01'
+      });
+
+      const priorMonth = await agent.get('/api/transactions?month=2010-03');
+      const futureMonth = await agent.get('/api/transactions?month=2010-04');
+      const priorSummary = await agent.get('/api/summary?month=2010-03');
+      const futureSummary = await agent.get('/api/summary?month=2010-04');
+
+      expect(firstPost.status).toBe(201);
+      expect(repeatedPost.status).toBe(200);
+      expect(update.status).toBe(200);
+      expect(priorMonth.body.find(item => item.isRecurringInstance && item.fecha === '2010-03-01').monto).toBe(100);
+      expect(futureMonth.body.find(item => item.isRecurringInstance && item.fecha === '2010-04-01').monto).toBe(150);
+      expect(priorSummary.body.gastos).toBe(100);
+      expect(futureSummary.body.gastos).toBe(0);
+    });
+
     it('should not duplicate recurring instance if also a real transaction', async () => {
       await agent.post('/api/transactions').send({
         tipo: 'expense', monto: 10, titulo: 'DupeCheck', categoryId,
