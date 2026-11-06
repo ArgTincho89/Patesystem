@@ -760,7 +760,9 @@ const HomePage = {
     });
     heading.appendChild(privacyButton);
     section.appendChild(heading);
-    const grid = create('div', { className: 'account-card-grid' });
+    const grid = create('div', {
+      className: `account-card-grid${accounts.length === 1 ? ' is-single' : accounts.length === 2 ? ' is-duo' : ''}`
+    });
     accounts.forEach(account => {
       const card = create('article', { className: `account-card account-card-${account.presentation || 'default'}` });
       const cardHeader = create('div', { className: 'account-card-heading' });
@@ -768,10 +770,13 @@ const HomePage = {
       cardHeader.appendChild(create('span', { className: 'account-card-currency', textContent: account.currency }));
       card.appendChild(cardHeader);
       const balance = create('p', { className: 'account-card-balance sensitive-value' });
-      const amount = account.balanceStatus === 'verified' ? formatearMoneda(account.balance, account.currency) : 'Por conciliar';
-      this.markSensitive(balance, amount);
+      if (account.balanceStatus === 'verified') {
+        this.markSensitive(balance, formatearMoneda(account.balance, account.currency));
+      } else {
+        this.markSensitive(balance, '—');
+        balance.title = 'Saldo sin conciliar';
+      }
       card.appendChild(balance);
-      if (account.balanceStatus !== 'verified') card.appendChild(create('p', { className: 'account-card-unverified', textContent: 'Saldo no verificado' }));
       const open = create('button', { className: 'btn btn-sm btn-ghost', type: 'button', textContent: 'Ver cuenta' });
       on(open, 'click', () => Router.navigate('/settings?section=accounts'));
       card.appendChild(open);

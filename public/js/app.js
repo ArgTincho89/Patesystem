@@ -21,6 +21,17 @@ const App = {
     return selected;
   },
 
+  async refreshAlertIndicator() {
+    if (!this.user) return;
+    try {
+      const alerts = await API.accounts.alerts();
+      const item = document.querySelector('#navbar [data-route="/settings"]');
+      if (item) item.classList.toggle('has-alert', alerts.length > 0);
+    } catch {
+      // The alert indicator is non-critical.
+    }
+  },
+
   async init() {
     this.registerSW();
     this.renderNavbar();
@@ -35,6 +46,7 @@ const App = {
       } catch (error) {
         console.warn('No se pudieron cargar las preferencias financieras:', error.message);
       }
+      await this.refreshAlertIndicator();
       this.applyExperience();
       if (!window.location.hash || window.location.hash === '#/login') {
         Router.navigate('/home');

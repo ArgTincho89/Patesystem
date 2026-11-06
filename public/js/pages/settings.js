@@ -1,11 +1,11 @@
 const SettingsPage = {
-  section: 'general',
+  section: 'accounts',
   settings: null,
   accounts: [],
   currencies: ['EUR', 'USD', 'ARS', 'GBP', 'CAD', 'AUD', 'CHF', 'JPY', 'BRL', 'CLP', 'MXN', 'CNY', 'UYU', 'PYG', 'COP', 'PEN', 'BOB', 'CRC', 'DOP', 'PLN', 'SEK', 'NOK', 'DKK', 'NZD', 'INR', 'ZAR', 'KRW'],
 
   async render(params = {}) {
-    this.section = ['general', 'accounts', 'alerts'].includes(params.section) ? params.section : this.section;
+    this.section = ['accounts', 'alerts'].includes(params.section) ? params.section : this.section;
     const content = $('#page-content');
     $('#navbar').style.display = '';
     content.style.paddingBottom = '';
@@ -16,23 +16,16 @@ const SettingsPage = {
       this.accounts = accounts;
       localStorage.setItem('pate_app_currency', this.settings.appCurrency || 'EUR');
       localStorage.setItem('pate_locale', this.settings.locale || 'es-AR');
-      this.renderContent(content, setup.migration);
+      this.renderContent(content);
+      if (typeof App !== 'undefined' && App.refreshAlertIndicator) App.refreshAlertIndicator();
     } catch (error) {
       const message = create('div', { className: 'empty-state', role: 'alert' });
       message.appendChild(create('p', { textContent: `No se pudo cargar la configuración: ${error.message}` }));
-      if (error.message.includes('revertida')) {
-        const reapply = create('button', { className: 'btn btn-primary', type: 'button', textContent: 'Reaplicar configuración de cuentas' });
-        on(reapply, 'click', async () => {
-          try { await API.accounts.reapplyMigration(); await this.render({ section: 'general' }); }
-          catch (reapplyError) { showToast(reapplyError.message, 'error'); }
-        });
-        message.appendChild(reapply);
-      }
       content.replaceChildren(message);
     }
   },
 
-  renderContent(content, migration) {
+  renderContent(content) {
     const pageHeader = create('div', { className: 'settings-section-heading' });
     pageHeader.appendChild(create('h1', { className: 'page-title', textContent: 'Configuración' }));
     const privacy = create('button', {
@@ -50,7 +43,7 @@ const SettingsPage = {
     pageHeader.appendChild(privacy);
     content.replaceChildren(pageHeader);
     const navigation = create('nav', { className: 'settings-nav', 'aria-label': 'Secciones de configuración' });
-    [['general', 'General'], ['accounts', 'Cuentas'], ['alerts', 'Avisos']].forEach(([id, label]) => {
+    [['accounts', 'Cuentas'], ['alerts', 'Avisos']].forEach(([id, label]) => {
       const button = create('button', {
         className: `btn btn-ghost${this.section === id ? ' active' : ''}`,
         type: 'button', textContent: label,
@@ -62,56 +55,8 @@ const SettingsPage = {
     content.appendChild(navigation);
     const panel = create('section', { className: 'settings-panel', 'aria-label': `Configuración ${this.section}` });
     content.appendChild(panel);
-    if (this.section === 'general') this.renderGeneral(panel, migration);
-    else if (this.section === 'accounts') this.renderAccounts(panel);
+    if (this.section === 'accounts') this.renderAccounts(panel);
     else this.renderAlerts(panel);
-  },
-
-  renderGeneral(panel, migration) {
-    panel.appendChild(create('h2', { textContent: 'Preferencias generales' }));
-    panel.appendChild(create('p', { className: 'account-status-note', textContent: 'Cambiar la moneda principal solo cambia los valores predeterminados. No convierte ni modifica movimientos existentes.' }));
-    const form = create('form', { className: 'settings-card' });
-    const currency = create('select', { id: 'settings-currency', className: 'form-control' });
-    this.currencies.forEach(code => currency.appendChild(create('option', { value: code, textContent: code })));
-    currency.value = this.settings.appCurrency || 'EUR';
-    form.appendChild(this.field('Moneda principal', currency));
-
-    const locale = create('select', { id: 'settings-locale', className: 'form-control' });
-    [['es-AR', 'Español (Argentina)'], ['es-ES', 'Español (España)'], ['en-US', 'English (United States)'], ['en-GB', 'English (United Kingdom)']].forEach(([value, label]) => locale.appendChild(create('option', { value, textContent: label })));
-    locale.value = this.settings.locale || 'es-AR';
-    form.appendChild(this.field('Formato regional de fecha y número', locale));
-
-    const timezone = create('input', { id: 'settings-timezone', className: 'form-control', type: 'text', value: this.settings.timezone || 'Europe/Madrid', autocomplete: 'off' });
-    form.appendChild(this.field('Zona horaria (IANA)', timezone));
-    const save = create('button', { className: 'btn btn-primary', type: 'submit', textContent: 'Guardar preferencias' });
-    form.appendChild(save);
-    on(form, 'submit', async event => {
-      event.preventDefault();
-      try {
-        this.settings = await API.accounts.updateSettings({ appCurrency: currency.value, locale: locale.value, timezone: timezone.value.trim() });
-        localStorage.setItem('pate_app_currency', this.settings.appCurrency);
-        localStorage.setItem('pate_locale', this.settings.locale);
-        localStorage.setItem('pate_timezone', this.settings.timezone);
-        showToast('Preferencias guardadas');
-      } catch (error) { this.showError(form, error.message); }
-    });
-    panel.appendChild(form);
-
-    const migrationCard = create('section', { className: 'settings-card' });
-    migrationCard.appendChild(create('h3', { textContent: 'Importación histórica' }));
-    migrationCard.appendChild(create('p', { textContent: `Se conserva una copia de seguridad de ${migration.transactionCount} movimientos antes de añadir la configuración de cuentas. Identificador: ${migration.backupId}.` }));
-    migrationCard.appendChild(create('p', { className: 'account-status-note', textContent: 'Los importes históricos se conservan en EUR sin reescribir sus valores. Conciliá el saldo de apertura y los movimientos incluidos desde Cuentas antes de usar un saldo como verificado.' }));
-    const rollback = create('button', { className: 'btn btn-ghost', type: 'button', textContent: 'Revertir la configuración sin uso' });
-    on(rollback, 'click', async () => {
-      if (!window.confirm('Solo se puede revertir si no hay cuentas, preferencias o movimientos nuevos en uso. Los movimientos históricos originales no se eliminan. ¿Continuar?')) return;
-      try {
-        await API.accounts.rollbackMigration();
-        showToast('Configuración revertida. La copia histórica se conservó.');
-        this.render();
-      } catch (error) { this.showError(migrationCard, error.message); }
-    });
-    migrationCard.appendChild(rollback);
-    panel.appendChild(migrationCard);
   },
 
   renderAccounts(panel) {
@@ -125,7 +70,6 @@ const SettingsPage = {
     this.accounts.forEach(account => list.appendChild(this.renderAccount(account)));
     if (!this.accounts.length) list.appendChild(create('p', { className: 'empty-state-text', textContent: 'Todavía no hay cuentas.' }));
     panel.appendChild(list);
-    panel.appendChild(create('p', { className: 'account-status-note', textContent: 'Un saldo sin conciliar se muestra como “Por conciliar”; la aplicación no estima saldos iniciales.' }));
 
     const transferHeading = create('div', { className: 'settings-section-heading' });
     transferHeading.appendChild(create('h2', { textContent: 'Transferencias y conversiones' }));
@@ -143,35 +87,12 @@ const SettingsPage = {
     heading.appendChild(create('h3', { textContent: title }));
     heading.appendChild(create('span', { className: 'account-card-currency', textContent: account.currency }));
     card.appendChild(heading);
-    const balance = create('p', { className: 'account-card-balance sensitive-value' });
-    const text = account.balanceStatus === 'verified' ? formatearMoneda(account.balance, account.currency) : 'Por conciliar';
-    this.setSensitive(balance, text);
-    card.appendChild(balance);
-    if (account.balanceStatus !== 'verified') card.appendChild(create('p', { className: 'account-status-note', textContent: 'Saldo no verificado' }));
+    if (account.balanceStatus === 'verified') {
+      const balance = create('p', { className: 'account-card-balance sensitive-value' });
+      this.setSensitive(balance, formatearMoneda(account.balance, account.currency));
+      card.appendChild(balance);
+    }
     const actions = create('div', { className: 'settings-card-actions' });
-    const accountIndex = this.accounts.findIndex(item => item.id === account.id);
-    const reorder = (delta, label) => {
-      const button = create('button', { className: 'btn btn-sm btn-ghost', type: 'button', textContent: label });
-      button.disabled = accountIndex + delta < 0 || accountIndex + delta >= this.accounts.length;
-      on(button, 'click', async () => {
-        const ids = this.accounts.map(item => item.id);
-        const target = accountIndex + delta;
-        [ids[accountIndex], ids[target]] = [ids[target], ids[accountIndex]];
-        try { await API.patch('/accounts/order', { orderedIds: ids }); await this.render(); }
-        catch (error) { showToast(error.message, 'error'); }
-      });
-      return button;
-    };
-    actions.appendChild(reorder(-1, 'Subir'));
-    actions.appendChild(reorder(1, 'Bajar'));
-    const presentation = create('select', { className: 'form-control', 'aria-label': `Presentación de ${account.nombre}` });
-    [['default', 'Normal'], ['compact', 'Compacta'], ['color', 'Color']].forEach(([value, label]) => presentation.appendChild(create('option', { value, textContent: label })));
-    presentation.value = account.presentation || 'default';
-    on(presentation, 'change', async () => {
-      try { await API.accounts.update(account.id, { presentation: presentation.value }); await this.render(); }
-      catch (error) { showToast(error.message, 'error'); }
-    });
-    actions.appendChild(presentation);
     const detail = create('button', { className: 'btn btn-sm btn-ghost', type: 'button', textContent: 'Ver movimientos' });
     on(detail, 'click', () => this.showAccountDetails(account));
     actions.appendChild(detail);
@@ -373,11 +294,64 @@ const SettingsPage = {
     const form = create('form');
     const name = create('input', { id: 'account-name', className: 'form-control', type: 'text', maxlength: '80', required: 'required', value: account?.nombre || '' });
     form.appendChild(this.field('Nombre de cuenta', name));
-    const currency = create('select', { id: 'account-currency', className: 'form-control' });
-    this.currencies.forEach(code => currency.appendChild(create('option', { value: code, textContent: code })));
-    currency.value = account?.currency || this.settings.appCurrency || 'EUR';
-    currency.disabled = Boolean(account && (account.hasMovement || account.reconciled || account.openingBalanceMinor !== null));
-    form.appendChild(this.field('Moneda', currency));
+    let currencyValue = account?.currency || this.settings.appCurrency || 'EUR';
+    const currencySelect = create('div', { className: 'currency-select' });
+    const currencyTrigger = create('button', {
+      id: 'account-currency', className: 'form-control', type: 'button',
+      textContent: currencyValue, 'aria-haspopup': 'listbox', 'aria-expanded': 'false'
+    });
+    const currencyDropdown = create('div', { className: 'currency-dropdown', role: 'listbox', 'aria-label': 'Moneda' });
+    currencyDropdown.hidden = true;
+    const setDropdownOpen = open => {
+      currencyDropdown.hidden = !open;
+      currencyTrigger.setAttribute('aria-expanded', String(open));
+    };
+    this.currencies.forEach(code => {
+      const option = create('button', {
+        className: `currency-option${code === currencyValue ? ' is-selected' : ''}`,
+        role: 'option', type: 'button', textContent: code,
+        'aria-selected': String(code === currencyValue)
+      });
+      option.dataset.currency = code;
+      on(option, 'click', () => {
+        currencyValue = code;
+        currencyTrigger.textContent = code;
+        $$('button', currencyDropdown).forEach(button => {
+          const selected = button.dataset.currency === code;
+          button.classList.toggle('is-selected', selected);
+          button.setAttribute('aria-selected', String(selected));
+        });
+        setDropdownOpen(false);
+        currencyTrigger.focus();
+      });
+      currencyDropdown.appendChild(option);
+    });
+    currencyTrigger.disabled = Boolean(account && (account.hasMovement || account.reconciled || account.openingBalanceMinor !== null));
+    on(currencyTrigger, 'click', () => {
+      if (currencyTrigger.disabled) return;
+      setDropdownOpen(currencyDropdown.hidden);
+    });
+    on(currencySelect, 'keydown', event => {
+      if (event.key === 'Escape' && !currencyDropdown.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        setDropdownOpen(false);
+        currencyTrigger.focus();
+      }
+    });
+    const closeOnOutsideClick = event => {
+      if (!currencySelect.isConnected) {
+        document.removeEventListener('click', closeOnOutsideClick);
+        return;
+      }
+      if (!currencySelect.contains(event.target)) setDropdownOpen(false);
+    };
+    document.addEventListener('click', closeOnOutsideClick);
+    currencySelect.appendChild(currencyTrigger);
+    currencySelect.appendChild(currencyDropdown);
+    const currencyGroup = this.field('Moneda', currencySelect);
+    currencyGroup.querySelector('label').setAttribute('for', 'account-currency');
+    form.appendChild(currencyGroup);
     const primaryLabel = create('label', { className: 'checkbox-label' });
     const primary = create('input', { type: 'checkbox', className: 'form-checkbox' });
     primary.checked = account?.primary || false;
@@ -391,8 +365,8 @@ const SettingsPage = {
     on(form, 'submit', async event => {
       event.preventDefault();
       try {
-        if (account) await API.accounts.update(account.id, { name: name.value.trim(), currency: currency.value, primary: primary.checked });
-        else await API.accounts.create({ name: name.value.trim(), currency: currency.value, primary: primary.checked });
+        if (account) await API.accounts.update(account.id, { name: name.value.trim(), currency: currencyValue, primary: primary.checked });
+        else await API.accounts.create({ name: name.value.trim(), currency: currencyValue, primary: primary.checked });
         Modal.hide();
         await this.render();
       } catch (error) { this.showError(form, error.message); }
@@ -412,41 +386,55 @@ const SettingsPage = {
     const selected = new Set(account.includedMovementIds || []);
     const movementGroup = create('fieldset', { className: 'form-group' });
     movementGroup.appendChild(create('legend', { textContent: 'Movimientos históricos ya incluidos en el saldo' }));
-    setup.movements.filter(item => item.date < (account.openingDate || getToday())).forEach(item => {
-      const label = create('label', { className: 'checkbox-label', style: { display: 'flex', gap: '8px', marginBottom: '8px' } });
-      const checkbox = create('input', { type: 'checkbox', className: 'form-checkbox', value: item.id });
-      checkbox.checked = selected.has(item.id);
-      checkbox.dataset.movementId = item.id;
-      label.appendChild(checkbox);
-      label.appendChild(document.createTextNode(`${item.date} · ${item.title} · `));
-      const movementAmount = create('span');
-      this.setSensitive(movementAmount, formatearMoneda(item.amount, item.currency));
-      label.appendChild(movementAmount);
-      movementGroup.appendChild(label);
-    });
-    if (!movementGroup.querySelector('input')) movementGroup.appendChild(create('p', { className: 'account-status-note', textContent: 'No hay movimientos anteriores a la fecha elegida.' }));
-    date.addEventListener('change', () => {
-      const checked = new Set($$('input[type="checkbox"]', movementGroup).filter(input => input.checked).map(input => input.value));
-      movementGroup.querySelectorAll('label').forEach(label => label.remove());
-      setup.movements.filter(item => item.date < date.value).forEach(item => {
+    const toolbar = create('div', { className: 'reconcile-toolbar' });
+    const toggleAll = create('button', { className: 'btn btn-sm btn-ghost', type: 'button', textContent: 'Seleccionar todos', 'aria-pressed': 'false' });
+    toolbar.appendChild(toggleAll);
+    movementGroup.appendChild(toolbar);
+    const movementList = create('div', { className: 'reconcile-movement-list' });
+    movementGroup.appendChild(movementList);
+    const updateToggleState = () => {
+      const checkboxes = $$('input[type="checkbox"]', movementList);
+      const allSelected = checkboxes.length > 0 && checkboxes.every(input => input.checked);
+      toggleAll.textContent = allSelected ? 'Quitar selección' : 'Seleccionar todos';
+      toggleAll.setAttribute('aria-pressed', String(allSelected));
+    };
+    const renderMovements = (referenceDate, checkedIds = new Set()) => {
+      movementList.replaceChildren();
+      setup.movements.filter(item => item.date < referenceDate).forEach(item => {
         const label = create('label', { className: 'checkbox-label', style: { display: 'flex', gap: '8px', marginBottom: '8px' } });
         const checkbox = create('input', { type: 'checkbox', className: 'form-checkbox', value: item.id });
-        checkbox.checked = checked.has(item.id) || selected.has(item.id);
+        checkbox.checked = checkedIds.has(item.id) || selected.has(item.id);
+        checkbox.dataset.movementId = item.id;
         label.appendChild(checkbox);
         label.appendChild(document.createTextNode(`${item.date} · ${item.title} · `));
         const movementAmount = create('span');
         this.setSensitive(movementAmount, formatearMoneda(item.amount, item.currency));
         label.appendChild(movementAmount);
-        movementGroup.appendChild(label);
+        movementList.appendChild(label);
       });
+      if (!movementList.querySelector('input')) movementList.appendChild(create('p', { className: 'account-status-note', textContent: 'No hay movimientos anteriores a la fecha elegida.' }));
+      updateToggleState();
+    };
+    on(toggleAll, 'click', () => {
+      const checkboxes = $$('input[type="checkbox"]', movementList);
+      if (!checkboxes.length) return;
+      const allSelected = checkboxes.every(input => input.checked);
+      checkboxes.forEach(input => { input.checked = !allSelected; });
+      updateToggleState();
     });
+    on(movementList, 'change', updateToggleState);
+    on(date, 'change', () => {
+      const checked = new Set($$('input[type="checkbox"]', movementList).filter(input => input.checked).map(input => input.value));
+      renderMovements(date.value, checked);
+    });
+    renderMovements(account.openingDate || getToday());
     form.appendChild(movementGroup);
     const save = create('button', { className: 'btn btn-primary', type: 'submit', textContent: 'Guardar conciliación' });
     form.appendChild(save);
     on(form, 'submit', async event => {
       event.preventDefault();
       try {
-        const includedMovementIds = $$('input[type="checkbox"]', movementGroup).filter(input => input.checked).map(input => input.value);
+        const includedMovementIds = $$('input[type="checkbox"]', movementList).filter(input => input.checked).map(input => input.value);
         await API.accounts.reconcile(account.id, { openingBalance: Number(amount.value), openingDate: date.value, includedMovementIds });
         Modal.hide();
         await this.render();

@@ -49,6 +49,7 @@ const Router = {
     $$('.navbar-item').forEach(item => {
       item.classList.toggle('active', item.dataset.route === path);
     });
+    App?.refreshAlertIndicator?.();
   },
 
   init() {
