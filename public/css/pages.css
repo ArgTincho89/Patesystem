@@ -686,6 +686,57 @@ body.desktop-mode .home-accounts .account-card .btn {
   align-self: flex-start;
 }
 
+body:not(.desktop-mode) .home-accounts .account-card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
+}
+
+body:not(.desktop-mode) .home-accounts .account-card-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body:not(.desktop-mode) .home-accounts .account-card-grid.is-duo {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+body:not(.desktop-mode) .home-accounts .account-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px;
+}
+
+body:not(.desktop-mode) .home-accounts .account-card .account-card-heading {
+  align-items: flex-start;
+  gap: 4px;
+}
+
+body:not(.desktop-mode) .home-accounts .account-card-name {
+  font-size: var(--font-xs);
+  line-height: 1.25;
+}
+
+body:not(.desktop-mode) .home-accounts .account-card-currency {
+  flex-shrink: 0;
+  font-size: 0.65rem;
+}
+
+body:not(.desktop-mode) .home-accounts .account-card-balance {
+  margin-top: 2px;
+  font-size: var(--font-md);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body:not(.desktop-mode) .home-accounts .account-card .btn {
+  width: 100%;
+  min-height: 32px;
+  margin-top: var(--space-xs);
+  padding: 6px 8px;
+  font-size: var(--font-xs);
+}
+
 .category-list {
   list-style: none;
 }
