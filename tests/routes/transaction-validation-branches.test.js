@@ -18,8 +18,14 @@ describe('Transaction validation branches', () => {
     const register = await agent.post('/api/auth/register').send({
       email: `tx-branches-${sequence}@example.com`, password: '123456', nombre: 'Tx Branches'
     });
+    if (register.status < 200 || register.status >= 300 || !register.body || !register.body.id) {
+      throw new Error(`POST /api/auth/register setup failed with status ${register.status}; expected a successful response with a user id`);
+    }
     userId = register.body.id;
     const setup = await agent.get('/api/accounts/setup');
+    if (setup.status < 200 || setup.status >= 300 || !setup.body || !Array.isArray(setup.body.accounts)) {
+      throw new Error(`GET /api/accounts/setup failed with status ${setup.status}; expected a successful response with an accounts array`);
+    }
     primary = setup.body.accounts.find(account => account.primary);
     const category = await agent.post('/api/categories').send({ nombre: 'Branches', color: '#F00' });
     categoryId = category.body.id;

@@ -1,8 +1,9 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 
-const TEMP_DATA_DIR = path.join(__dirname, '..', '.test-data');
+const TEMP_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'patesystem-test-data-'));
 
 function safeRmSync(dir) {
   try {
