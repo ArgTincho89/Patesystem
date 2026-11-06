@@ -33,6 +33,11 @@ const Router = {
       HomePage.chartResizeObserver = null;
     }
 
+    if (path !== '/home' && HomePage.statFitObserver) {
+      HomePage.statFitObserver.disconnect();
+      HomePage.statFitObserver = null;
+    }
+
     if (!App.user) document.body.classList.remove('desktop-mode');
     document.body.classList.toggle('desktop-home', path === '/home' && App.isDesktop());
 

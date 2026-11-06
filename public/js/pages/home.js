@@ -2,6 +2,7 @@ const HomePage = {
   currentMonth: null,
   activeAnalyticsTab: 'resumen',
   chartResizeObserver: null,
+  statFitObserver: null,
   favorite: null,
   desktopStatsRow: null,
   desktopAnalyticsRoot: null,
@@ -47,6 +48,7 @@ const HomePage = {
   },
 
   renderContent(content, summary, transactions, categories, options = {}) {
+    this.statFitObserver?.disconnect();
     if (options.desktop) {
       this.renderDesktopContent(content, summary, transactions, categories, options);
       return;
@@ -86,15 +88,14 @@ const HomePage = {
 
     const incomeHidden = localStorage.getItem('pate_hide_income') === 'true';
 
-    const statsRow = create('div', { className: 'stats-row' });
+    const statsRow = create('div', { className: 'stats-row home-stats' });
 
     const savingsColor = summary.ahorro >= 0 ? 'var(--success)' : 'var(--danger)';
-    const savingsSign = summary.ahorro >= 0 ? '+' : '';
 
-    const incomeCard = this.createStat('Ingresos', formatearEuro(summary.ingresos), 'var(--income-color)');
+    const incomeCard = this.createStat('Ingresos', this.metricCurrencyRows(summary, 'income', summary.ingresos), 'var(--income-color)');
     statsRow.appendChild(incomeCard);
-    statsRow.appendChild(this.createStat('Gastos', formatearEuro(summary.gastosNetos), 'var(--expense-color)'));
-    const savingsCard = this.createStat('Ahorro', `${savingsSign}${formatearEuro(summary.ahorro)}`, savingsColor);
+    statsRow.appendChild(this.createStat('Gastos', this.metricCurrencyRows(summary, 'expenses', summary.gastosNetos), 'var(--expense-color)'));
+    const savingsCard = this.createStat('Ahorro', this.metricCurrencyRows(summary, 'savings', summary.ahorro), savingsColor);
     statsRow.appendChild(savingsCard);
 
     const incomeVal = incomeCard.querySelector('.stat-value');
@@ -106,6 +107,10 @@ const HomePage = {
 
     if (!options.desktop) transactionPane.appendChild(statsRow);
     if (!options.desktop) transactionPane.appendChild(this.renderAccountCards(options.accounts || []));
+    if (!options.desktop) {
+      this.observeStatRow(statsRow);
+      requestAnimationFrame(() => this.fitStatValues(statsRow));
+    }
 
     if (transactions.length > 0 || this.hasActiveFilters()) {
       const txSection = create('div');
@@ -242,12 +247,12 @@ const HomePage = {
 
     let hidden = localStorage.getItem('pate_hide_income') === 'true';
     const values = {
-      ingresos: formatearEuro(summary.ingresos),
-      gastos: formatearEuro(summary.gastosNetos),
-      ahorro: `${summary.ahorro > 0 ? '+' : ''}${formatearEuro(summary.ahorro)}`
+      ingresos: this.metricCurrencyRows(summary, 'income', summary.ingresos),
+      gastos: this.metricCurrencyRows(summary, 'expenses', summary.gastosNetos),
+      ahorro: this.metricCurrencyRows(summary, 'savings', summary.ahorro)
     };
 
-    const statsRow = create('div', { className: 'stats-row desktop-home-stats', 'aria-label': 'Resumen del mes' });
+    const statsRow = create('div', { className: 'stats-row desktop-home-stats home-stats', 'aria-label': 'Resumen del mes' });
     this.desktopStatsRow = statsRow;
     const descriptors = [
       { id: 'ingresos', label: 'Ingresos', color: 'var(--income-color)' },
@@ -430,11 +435,15 @@ const HomePage = {
       heading.appendChild(create('div', { className: 'stat-label', textContent: label }));
       labelRow.appendChild(heading);
       card.appendChild(labelRow);
-      const value = create('div', { className: `stat-value${hidden ? ' income-blurred' : ''}`, textContent: hidden ? '••••••' : values[id] });
+      const value = create('div', { className: `stat-value${hidden ? ' income-blurred' : ''}` });
       value.style.color = color;
+      if (hidden) value.textContent = '••••••';
+      else this.fillStatValue(value, values[id]);
       card.appendChild(value);
       container.appendChild(card);
     });
+    this.observeStatRow(container);
+    requestAnimationFrame(() => this.fitStatValues(container));
   },
 
   readDesktopFavorite() {
@@ -732,13 +741,97 @@ const HomePage = {
     }
   },
 
-  createStat(label, value, color) {
+  createStat(label, rows, color) {
     const card = create('div', { className: 'stat-card' });
     card.appendChild(create('div', { className: 'stat-label', textContent: label }));
-    const val = create('div', { className: 'stat-value', textContent: value });
+    const val = create('div', { className: 'stat-value' });
     val.style.color = color;
+    this.fillStatValue(val, rows);
     card.appendChild(val);
     return card;
+  },
+
+  // Builds the per-currency rows shown inside a metric card. Currencies with a
+  // zero value are omitted, so a card only lists the currencies that actually
+  // contribute to that metric. The active currency always comes first.
+  metricCurrencyRows(summary, metric, fallback = 0) {
+    const active = summary?.activeCurrency || localStorage.getItem('pate_app_currency') || 'EUR';
+    const totals = Array.isArray(summary?.currencyTotals) ? summary.currencyTotals : [];
+    const amountFor = total => {
+      if (metric === 'expenses') return (total.expenses || 0) - (total.refunds || 0);
+      if (metric === 'savings') {
+        return Number.isFinite(total.savings)
+          ? total.savings
+          : (total.income || 0) - ((total.expenses || 0) - (total.refunds || 0));
+      }
+      return total.income || 0;
+    };
+    let rows = totals
+      .filter(total => total && total.currency)
+      .map(total => ({ currency: total.currency, amount: amountFor(total) }))
+      .filter(row => Number.isFinite(row.amount));
+    const nonZero = rows.filter(row => Math.abs(row.amount) >= 0.005);
+    if (nonZero.length) {
+      rows = nonZero;
+    } else {
+      const activeRow = rows.find(row => row.currency === active);
+      rows = activeRow ? [activeRow] : rows;
+    }
+    if (!rows.length) rows = [{ currency: active, amount: Number(fallback) || 0 }];
+    return rows.sort((a, b) => {
+      if (a.currency === active) return -1;
+      if (b.currency === active) return 1;
+      return a.currency.localeCompare(b.currency);
+    }).map(row => ({
+      ...row,
+      positivePrefix: metric === 'savings' && rows.length === 1 && row.amount > 0
+    }));
+  },
+
+  fillStatValue(element, rows) {
+    const list = Array.isArray(rows) && rows.length ? rows : [];
+    element.replaceChildren();
+    element.classList.toggle('stat-value-multi', list.length > 1);
+    list.forEach((row, index) => {
+      if (index > 0) element.appendChild(create('span', { className: 'stat-currency-sep', 'aria-hidden': 'true', textContent: '/' }));
+      element.appendChild(create('span', {
+        className: 'stat-currency-amount',
+        textContent: `${row.positivePrefix ? '+' : ''}${formatearMonedaConCodigo(row.amount, row.currency)}`
+      }));
+    });
+  },
+
+  // Shrinks the metric value until it fits the card width. The base size is
+  // read from CSS every time so viewport or layout changes can restore it.
+  fitStatValues(row) {
+    if (!row) return;
+    $$('.stat-value', row).forEach(value => {
+      value.classList.remove('stat-value-wrapped');
+      value.style.fontSize = '';
+      const base = parseFloat(getComputedStyle(value).fontSize);
+      if (!Number.isFinite(base) || base <= 0) return;
+      const available = value.clientWidth;
+      if (!available) return;
+      let size = base;
+      value.style.fontSize = `${size}px`;
+      let guard = 0;
+      while (size > 9 && value.scrollWidth > available + 1 && guard < 120) {
+        size = Math.max(9, size - 0.5);
+        value.style.fontSize = `${size}px`;
+        guard += 1;
+      }
+      if (value.scrollWidth > available + 1) value.classList.add('stat-value-wrapped');
+    });
+  },
+
+  observeStatRow(row) {
+    if (!row || typeof ResizeObserver === 'undefined') return;
+    if (!this.statFitObserver) {
+      this.statFitObserver = new ResizeObserver(entries => {
+        entries.forEach(entry => this.fitStatValues(entry.target));
+      });
+    }
+    this.statFitObserver.observe(row);
   },
 
   renderAccountCards(accounts) {

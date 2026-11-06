@@ -13,6 +13,23 @@ function formatearMoneda(cantidad, currency = 'EUR', locale = null) {
   }
 }
 
+// Formats an amount as "<CODE> <number>", e.g. "EUR 2.500,00". Used where
+// several currencies are shown together and a symbol would be ambiguous.
+function formatearMonedaConCodigo(cantidad, currency = 'EUR', locale = null) {
+  const language = locale || localStorage.getItem('pate_locale') || 'es-AR';
+  const zeroDecimalCurrencies = ['JPY', 'KRW', 'CLP', 'PYG', 'BIF', 'DJF', 'GNF', 'KMF', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF'];
+  const digits = zeroDecimalCurrencies.includes(currency) ? 0 : 2;
+  try {
+    const amount = new Intl.NumberFormat(language, {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits
+    }).format(cantidad);
+    return `${currency} ${amount}`;
+  } catch {
+    return `${currency} ${cantidad}`;
+  }
+}
+
 function parseFecha(fechaStr) {
   const [year, month, day] = fechaStr.split('-').map(Number);
   return new Date(year, month - 1, day);
