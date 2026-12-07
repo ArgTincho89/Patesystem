@@ -1,31 +1,30 @@
 import { Page, expect, Locator } from '@playwright/test';
 import { BasePage } from './BasePage';
 import { TransactionForm, TransactionFormData } from './TransactionForm';
+import { expectAmount, parseAmount, splitLabelAmount } from './amount';
 
+/**
+ * Inicio ("Flujo" design).
+ * - Both experiences: month title with arrows and pickers, the flow hero (net
+ *   savings, Ingresos/Gastos/Reintegros and a Sankey), wallet cards and the ledger.
+ * - Escritorio: a sticky "Analítica" column with Resumen/Categorías/Evolución/Metas tabs.
+ * - Móvil: the ledger only; daily spend and goals live in Resumen.
+ */
 export class HomePage extends BasePage {
   readonly selectors = {
-    navbar: '#navbar',
-    statsRow: '.stats-row',
-    statCard: '.stat-card',
-    fab: '.fab',
-    modalOverlay: '.modal-overlay',
-    modalTitle: '.modal-overlay h3',
-    typeExpense: '[data-type="expense"]',
-    saveButton: 'button:has-text("Guardar")',
-    transactionItem: '.transaction-item',
-    transactionTitle: '.transaction-title',
-    emptyState: '.empty-state',
-    emptyStateText: '.empty-state-text',
-    eyeToggle: '.eye-toggle-btn',
-    monthNav: '.month-nav',
-    monthLabel: '.month-nav h2',
-    desktopNewTransaction: '.desktop-new-transaction',
-    controls: '.desktop-home-controls',
-    analyticsTabs: '[role="tablist"]',
-    favoriteToggle: '.analytics-favorite-toggle',
-    favoriteCard: '.desktop-favorite-card',
-    favoriteReplica: '.desktop-favorite-replica',
-    chartTooltip: '.chart-tooltip',
+    navbar: 'body.is-signed-in #navbar',
+    page: '.page-home:not(.is-loading)',
+    hero: '.page-home .flow-hero',
+    newTransaction: '.side-new:visible, .dock-add:visible',
+    modalTitle: '.modal-overlay #modal-title',
+    transactionItem: '.page-home .tx',
+    transactionTitle: '.page-home .tx-title',
+    eyeToggle: '.page-home .page-actions button[aria-pressed]',
+    pageHead: '.page-home .page-head',
+    monthNav: '.page-home .month-nav',
+    monthLabel: '.page-home .month-label',
+    analytics: '.home-analytics',
+    tooltip: '.viz-tip',
   };
 
   constructor(page: Page) {
@@ -34,21 +33,20 @@ export class HomePage extends BasePage {
 
   async navigate(): Promise<void> {
     await this.goto('/home');
-    await this.page.waitForSelector(this.selectors.navbar, { state: 'visible' });
-    // Esperar a que el contenido principal de la home esté renderizado antes de interactuar.
-    await Promise.race([
-      this.page.waitForSelector(this.selectors.statsRow, { state: 'visible' }),
-      this.page.waitForSelector(this.selectors.emptyState, { state: 'visible' }),
-    ]);
+    await this.waitForHome();
+  }
+
+  async waitForHome(): Promise<void> {
+    await this.page.waitForSelector(this.selectors.navbar, { state: 'attached' });
+    await this.page.waitForSelector(this.selectors.page, { state: 'visible' });
   }
 
   async expectLoaded(): Promise<void> {
-    await expect(this.page.locator(this.selectors.statsRow)).toBeVisible();
+    await expect(this.page.locator(this.selectors.hero)).toBeVisible();
   }
 
   async openNewTransaction(): Promise<TransactionForm> {
-    const desktopButton = this.page.locator(this.selectors.desktopNewTransaction);
-    const trigger = await desktopButton.count() ? desktopButton : this.page.locator(this.selectors.fab);
+    const trigger = this.page.locator(this.selectors.newTransaction).first();
     await trigger.waitFor({ state: 'visible' });
     for (let attempt = 0; attempt < 3; attempt++) {
       await trigger.click();
@@ -66,185 +64,250 @@ export class HomePage extends BasePage {
   async submitTransaction(data: TransactionFormData): Promise<void> {
     const form = await this.openNewTransaction();
     await form.submit(data);
+    await this.waitForHome();
   }
 
   async createExpense(categoryName: string, titulo: string, monto: number, fecha?: string, clasificacion: 'fijo' | 'variable' = 'variable', comments?: string, accountName?: string): Promise<void> {
-    await this.submitTransaction({
-      tipo: 'expense',
-      categoryName,
-      titulo,
-      monto,
-      fecha,
-      clasificacion,
-      comments,
-      accountName,
-    });
+    await this.submitTransaction({ tipo: 'expense', categoryName, titulo, monto, fecha, clasificacion, comments, accountName });
   }
 
   async expectTransactionVisible(titulo: string): Promise<void> {
-    await expect(
-      this.page.locator(this.selectors.transactionTitle).filter({ hasText: titulo }).first()
-    ).toBeVisible();
+    await expect(this.page.locator(this.selectors.transactionTitle).filter({ hasText: titulo }).first()).toBeVisible();
   }
 
   async expectTransactionNotVisible(titulo: string): Promise<void> {
-    await expect(
-      this.page.locator(this.selectors.transactionTitle).filter({ hasText: titulo })
-    ).toHaveCount(0);
+    await expect(this.page.locator(this.selectors.transactionTitle).filter({ hasText: titulo })).toHaveCount(0);
   }
 
-  private statCard(label: string): Locator {
-    const statIds: Record<string, string> = { Ingresos: 'ingresos', Gastos: 'gastos', Ahorro: 'ahorro' };
-    const id = statIds[label];
-    return id
-      ? this.page.locator(`.desktop-stat-${id}, .stats-row .stat-card`).filter({ hasText: label }).first()
-      : this.page.locator('.stat-card').filter({ hasText: label }).first();
+  // ---------------------------------------------------------------------------
+  // Month figures shown in the hero.
+  private metric(label: string): Locator {
+    return this.page.locator('.page-home .flow-metric').filter({ has: this.page.locator('dt', { hasText: new RegExp(`^${label}$`) }) }).locator('dd');
+  }
+
+  /**
+   * "Ingresos" and "Reintegros" come from the hero metrics, "Ahorro" from the
+   * hero's net figure, and "Gastos" is the net spending of the month (what the
+   * hero sentence says left: expenses minus refunds).
+   */
+  async expectStatContains(label: string, text: string): Promise<void> {
+    if (label === 'Ahorro') {
+      await expectAmount(this.page.locator('.page-home .flow-amount'), text, { attribute: 'data-public-value' });
+      return;
+    }
+    if (label === 'Gastos' || label === 'Gastos netos') {
+      const sentence = this.page.locator('.page-home .flow-sentence');
+      await expect(sentence).toBeVisible();
+      await expect.poll(async () => {
+        const match = (await sentence.innerText()).match(/salieron (.+?)\.(?:\s|$)/);
+        return match ? parseAmount(match[1]) : NaN;
+      }, { timeout: 8000 }).toBeCloseTo(parseAmount(text), 2);
+      return;
+    }
+    await expectAmount(this.metric(label), text);
   }
 
   async getStatValue(label: string): Promise<string> {
-    const value = this.statCard(label).locator('.stat-value');
-    await expect(value).toBeVisible();
-    return value.innerText();
+    return this.metric(label).innerText();
   }
 
-  async expectStatContains(label: string, text: string): Promise<void> {
-    await expect(this.statCard(label).locator('.stat-value')).toContainText(text);
-  }
-
+  // ---------------------------------------------------------------------------
+  // Privacy.
   async toggleEye(): Promise<void> {
     const btn = this.page.locator(this.selectors.eyeToggle);
     await btn.waitFor({ state: 'visible' });
+    const pressed = await btn.getAttribute('aria-pressed');
     await btn.click();
+    await expect(this.page.locator(this.selectors.eyeToggle)).not.toHaveAttribute('aria-pressed', pressed ?? '');
+    await this.waitForHome();
   }
 
   async expectValuesBlurred(): Promise<void> {
-    await expect(this.statCard('Ingresos').locator('.stat-value')).toHaveClass(/income-blurred/);
-    await expect(this.statCard('Ahorro').locator('.stat-value')).toHaveClass(/income-blurred/);
-    if (await this.page.locator('body.desktop-mode').count()) {
-      await expect(this.statCard('Gastos').locator('.stat-value')).toHaveClass(/income-blurred/);
-    }
+    await expect(this.metric('Ingresos')).toHaveText('••••••');
+    await expect(this.page.locator('.page-home .flow-amount')).toHaveAttribute('aria-label', 'Importe oculto');
   }
 
   async expectValuesNotBlurred(): Promise<void> {
-    await expect(this.statCard('Ingresos').locator('.stat-value')).not.toHaveClass(/income-blurred/);
-    await expect(this.statCard('Ahorro').locator('.stat-value')).not.toHaveClass(/income-blurred/);
-    if (await this.page.locator('body.desktop-mode').count()) {
-      await expect(this.statCard('Gastos').locator('.stat-value')).not.toHaveClass(/income-blurred/);
+    await expect(this.metric('Ingresos')).not.toHaveText('••••••');
+    await expect(this.page.locator('.page-home .flow-amount')).not.toHaveAttribute('aria-label', 'Importe oculto');
+  }
+
+  async expectPrivacyState(hidden: boolean): Promise<void> {
+    const eye = this.page.locator(this.selectors.eyeToggle);
+    await expect(eye).toHaveAttribute('aria-pressed', String(hidden));
+    await expect(eye).toHaveAttribute('aria-label', hidden ? 'Mostrar importes' : 'Ocultar importes');
+    const amounts = this.page.locator('.page-home .tx-amount');
+    if (await amounts.count()) {
+      if (hidden) await expect(amounts.first()).toHaveText('••••••');
+      else await expect(amounts.first()).not.toHaveText('••••••');
     }
   }
 
-  async selectAnalyticFavorite(label: string): Promise<void> {
-    await this.page.getByRole('button', { name: `Marcar ${label} como favorito` }).click();
+  // ---------------------------------------------------------------------------
+  // Month selector.
+  async navigateMonth(direction: 'prev' | 'next'): Promise<void> {
+    const nav = this.page.locator(this.selectors.monthNav);
+    await nav.waitFor({ state: 'visible' });
+    const previousMonth = await this.getMonthLabel();
+    await nav.locator('.month-step').nth(direction === 'prev' ? 0 : 1).click();
+    await expect.poll(() => this.getMonthLabel()).not.toBe(previousMonth);
+    await this.waitForHome();
   }
 
-  async clearAnalyticFavorite(label: string): Promise<void> {
-    await this.page.getByRole('button', { name: `Quitar ${label} de favoritos` }).click();
-  }
-
-  async expectAnalyticFavorite(label: string): Promise<void> {
-    await expect(this.page.locator(this.selectors.favoriteCard)).toContainText(`Favorito · ${label}`);
-  }
-
-  async expectCategoryBreakdownIsNotFavoritable(): Promise<void> {
-    const breakdown = this.page.locator('#home-analytics-panel-categorias .summary-section');
-    await expect(breakdown).toContainText('Desglose por categoría');
-    await expect(breakdown.locator('.analytics-favorite-toggle')).toHaveCount(0);
-  }
-
-  async expectAnalyticCanBeFavorited(label: string): Promise<void> {
-    await expect(this.page.getByRole('button', { name: `Marcar ${label} como favorito` })).toBeVisible();
-  }
-
-  async expectNoPersistedCategoryBreakdownFavorite(): Promise<void> {
-    await expect(this.page.locator(this.selectors.favoriteCard)).toHaveCount(0);
-    await expect(this.page.locator('.desktop-home-stats > .desktop-stat-card')).toHaveCount(3);
-    expect(await this.page.evaluate(() => localStorage.getItem('pate_home_favorite'))).toBeNull();
-  }
-
-  async expectFavoriteReplicaCompactWithoutScrolling(): Promise<void> {
-    const replica = this.page.locator(this.selectors.favoriteReplica);
-    await expect(replica).toBeVisible();
-    await expect(replica).toHaveAttribute('tabindex', '0');
-    await expect(replica.locator('.desktop-favorite-replica-heading')).toHaveCount(1);
-    await expect(replica.locator('.chart-title')).toHaveCount(0);
-    const metrics = await replica.evaluate(element => {
-      const row = element.closest('.desktop-home-stats') as HTMLElement;
-      const rect = element.getBoundingClientRect();
-      const canvas = element.querySelector('canvas');
-      const primaryCards = Array.from(row.querySelectorAll('.desktop-stat-card'), card => card.getBoundingClientRect());
-      return {
-        height: rect.height,
-        rowHeight: row.getBoundingClientRect().height,
-        scrollHeight: element.scrollHeight,
-        clientHeight: element.clientHeight,
-        overflowY: getComputedStyle(element).overflowY,
-        overflowX: getComputedStyle(element).overflowX,
-        canvasHeight: canvas?.getBoundingClientRect().height ?? 0,
-        primaryCardHeights: primaryCards.map(card => card.height),
-        slotIndex: Array.from(row.children).indexOf(element),
-        savingsIndex: Array.from(row.children).findIndex(child => child.classList.contains('desktop-stat-ahorro')),
-        savingsRight: row.querySelector('.desktop-stat-ahorro')!.getBoundingClientRect().right,
-        favoriteLeft: rect.left,
-      };
-    });
-    expect(metrics.height).toBeLessThanOrEqual(110);
-    expect(metrics.rowHeight).toBeLessThanOrEqual(121);
-    expect(metrics.slotIndex).toBe(3);
-    expect(metrics.savingsIndex).toBe(2);
-    expect(metrics.favoriteLeft).toBeGreaterThanOrEqual(metrics.savingsRight);
-    expect(metrics.overflowY).toBe('visible');
-    expect(metrics.overflowX).toBe('visible');
-    expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight + 1);
-    expect(metrics.canvasHeight).toBeLessThanOrEqual(66);
-    expect(metrics.primaryCardHeights).toEqual([110, 110, 110]);
-  }
-
-  async expectFavoriteLegendContains(...values: string[]): Promise<void> {
-    const legend = this.page.locator(`${this.selectors.favoriteReplica} .desktop-favorite-legend`);
-    await expect(legend).toBeVisible();
-    for (const value of values) await expect(legend).toContainText(value);
-  }
-
-  async expectCategoryBreakdownDisclosureKeyboardToggle(): Promise<void> {
-    const details = this.page.locator('#home-analytics-panel-categorias details.desktop-category-disclosure');
-    const summary = details.locator('summary');
-    await expect(details).toBeVisible();
-    await expect(details).not.toHaveAttribute('open', '');
-    await summary.focus();
-    await summary.press('Enter');
-    await expect(details).toHaveAttribute('open', '');
-    await summary.press('Space');
-    await expect(details).not.toHaveAttribute('open', '');
+  async getMonthLabel(): Promise<string> {
+    const label = this.page.locator(this.selectors.monthLabel);
+    const name = (await label.locator('.month-name').innerText()).trim();
+    const year = (await label.locator('.month-year').innerText()).trim();
+    return `${name} ${year}`;
   }
 
   async expectMonthLabelHasFullMonthAndYear(): Promise<void> {
-    const label = await this.page.locator(this.selectors.monthLabel).innerText();
+    const label = await this.getMonthLabel();
     expect(label).toMatch(/^(Enero|Febrero|Marzo|Abril|Mayo|Junio|Julio|Agosto|Septiembre|Octubre|Noviembre|Diciembre) \d{4}$/);
     expect(label).not.toContain(' de ');
   }
 
-  async expectIvaFavoriteStarInsideZeroValueCard(): Promise<void> {
-    const source = this.page.locator('.desktop-favorite-source[data-favorite-type="iva-summary"]');
-    await expect(source).toContainText('IVA acumulado: EUR 0,00');
-    const star = source.locator('.analytics-favorite-toggle');
-    await expect(star).toBeVisible();
-    const metrics = await source.evaluate(element => {
-      const button = element.querySelector('.analytics-favorite-toggle')!;
-      const textNode = Array.from(element.childNodes).find(node => node.nodeType === Node.TEXT_NODE)!;
-      const range = document.createRange();
-      range.selectNode(textNode);
-      const text = range.getBoundingClientRect();
-      const card = element.getBoundingClientRect();
-      const star = button.getBoundingClientRect();
+  async expectDesktopMonthCenteredAndLarger(): Promise<void> {
+    const layout = await this.page.locator(this.selectors.pageHead).evaluate(head => {
+      const headBounds = head.getBoundingClientRect();
+      const month = head.querySelector('.month-nav')!.getBoundingClientRect();
+      const label = head.querySelector('.month-label')!;
+      const actions = head.querySelector('.page-actions')!.getBoundingClientRect();
       return {
-        cardHeight: card.height,
-        starInside: star.left >= card.left && star.right <= card.right && star.top >= card.top && star.bottom <= card.bottom,
-        textAndStarSeparated: star.right <= text.left || star.left >= text.right || star.bottom <= text.top || star.top >= text.bottom,
+        centered: Math.abs((month.left + month.right) / 2 - (headBounds.left + headBounds.right) / 2) < 2,
+        larger: parseFloat(getComputedStyle(label).fontSize) > parseFloat(getComputedStyle(document.body).fontSize),
+        separated: month.right <= actions.left || month.left >= actions.right,
       };
     });
-    expect(metrics.cardHeight).toBeGreaterThanOrEqual(52);
-    expect(metrics.starInside).toBe(true);
-    expect(metrics.textAndStarSeparated).toBe(true);
+    expect(layout.centered).toBe(true);
+    expect(layout.larger).toBe(true);
+    expect(layout.separated).toBe(true);
+  }
+
+  async expectDesktopMonthArrowsVisibleAndSeparated(): Promise<void> {
+    const layout = await this.page.locator(this.selectors.monthNav).evaluate(nav => {
+      const buttons = Array.from(nav.querySelectorAll('.month-step'));
+      const label = nav.querySelector('.month-label')!.getBoundingClientRect();
+      const previous = buttons[0].getBoundingClientRect();
+      const next = buttons[1].getBoundingClientRect();
+      const pointHits = (button: Element, rect: DOMRect) => {
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return hit === button || button.contains(hit);
+      };
+      return {
+        buttonsPresent: buttons.length === 2,
+        buttonsVisible: buttons.every(button => {
+          const bounds = button.getBoundingClientRect();
+          return getComputedStyle(button).visibility === 'visible' && bounds.width >= 28 && bounds.height >= 28
+            && bounds.left >= 0 && bounds.right <= window.innerWidth;
+        }),
+        columnsSeparated: previous.right <= label.left && label.right <= next.left,
+        buttonsClickable: pointHits(buttons[0], previous) && pointHits(buttons[1], next),
+      };
+    });
+    expect(layout.buttonsPresent).toBe(true);
+    expect(layout.buttonsVisible).toBe(true);
+    expect(layout.columnsSeparated).toBe(true);
+    expect(layout.buttonsClickable).toBe(true);
+  }
+
+  async openMonthPicker(kind: 'month' | 'year'): Promise<void> {
+    await this.page.locator(`${this.selectors.monthLabel} .month-${kind === 'month' ? 'name' : 'year'}`).click();
+    await expect(this.page.locator('.month-popover:not(.is-leaving)')).toBeVisible();
+  }
+
+  async pickOption(text: string): Promise<void> {
+    await this.page.locator('.month-popover:not(.is-leaving) .month-option').filter({ hasText: new RegExp(`^${text}$`, 'i') }).click();
+    await expect(this.page.locator('.month-popover:not(.is-leaving)')).toHaveCount(0);
+    await this.waitForHome();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Navigation per experience.
+  async expectDesktopSummaryNavigationHidden(): Promise<void> {
+    await expect(this.page.locator('.side [data-route="/summary"]')).toHaveCount(0);
+    await expect(this.page.getByRole('tab', { name: 'Resumen', exact: true })).toBeVisible();
+  }
+
+  async expectMobileSummaryNavigationAvailable(): Promise<void> {
+    await expect(this.page.locator('.dock [data-route="/summary"]')).toBeVisible();
+  }
+
+  async openSummaryFromMobileNavigation(): Promise<void> {
+    await this.page.locator('.dock [data-route="/summary"]').click();
+  }
+
+  async expectSummaryRouteAvailable(): Promise<void> {
+    await expect(this.page).toHaveURL(/#\/summary(?:\?|$)/);
+    await expect(this.page.locator('.page-summary .result-strip')).toBeVisible();
+    // In the mobile experience Resumen also holds the daily spend heatmap.
+    await expect(this.page.locator('.page-summary .heat')).toBeVisible();
+  }
+
+  async expectMobileHomeStructure(): Promise<void> {
+    await expect(this.page.locator('body.mobile-mode')).toHaveCount(1);
+    await expect(this.page.locator(this.selectors.hero)).toBeVisible();
+    await expect(this.page.locator('.page-home .ledger')).toBeVisible();
+    await expect(this.page.locator(this.selectors.analytics)).toHaveCount(0);
+    await expect(this.page.locator('.page-home .heat')).toHaveCount(0);
+    await expect(this.page.locator('.dock-add')).toBeVisible();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Escritorio: Analítica column.
+  async expectAnalyticsPanel(): Promise<void> {
+    const panel = this.page.locator(this.selectors.analytics);
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole('heading', { name: 'Analítica' })).toBeVisible();
+    await expect(panel.getByRole('tab')).toHaveText(['Resumen', 'Categorías', 'Evolución', 'Metas']);
+  }
+
+  async openAnalyticsTab(label: string): Promise<void> {
+    const tab = this.page.getByRole('tab', { name: label, exact: true });
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+  }
+
+  private analyticsPanel(title: string): Locator {
+    return this.page.locator(`${this.selectors.analytics} .panel`).filter({ has: this.page.locator('.section-title', { hasText: title }) }).first();
+  }
+
+  async expectAnalyticsResult(label: string, text: string): Promise<void> {
+    const figure = this.page.locator(`${this.selectors.analytics} .result-figure`).filter({ has: this.page.locator('.result-label', { hasText: new RegExp(`^${label}$`) }) });
+    await expectAmount(figure.locator('.result-value'), text);
+  }
+
+  async expectAnalyticsCategory(categoryName: string, text: string): Promise<void> {
+    const row = this.page.locator(`${this.selectors.analytics} .bk-row`).filter({ has: this.page.locator('.bk-name', { hasText: categoryName }) }).first();
+    await expect(row).toBeVisible();
+    await expectAmount(row.locator('.bk-amount'), text);
+  }
+
+  async expectAnalyticsLegend(title: string, text: string): Promise<void> {
+    const { label, amount } = splitLabelAmount(text);
+    const row = this.analyticsPanel(title).locator('.split-legend > div').filter({ has: this.page.locator('dt', { hasText: new RegExp(`^\\s*${label}\\s*$`) }) });
+    await expectAmount(row.locator('.split-amount'), amount);
+  }
+
+  /** Hovers the chart inside the panel titled `title` and returns the tooltip text. */
+  async hoverChartPoint(title: string): Promise<string> {
+    const panel = this.analyticsPanel(title);
+    const hit = panel.locator('.viz-hit').first();
+    await expect(hit).toBeVisible();
+    await hit.scrollIntoViewIfNeeded();
+    const box = (await hit.boundingBox())!;
+    await this.page.mouse.move(box.x + box.width * 0.9, box.y + box.height / 2);
+    await this.page.mouse.move(box.x + box.width * 0.92, box.y + box.height / 2);
+    const tooltip = this.page.locator(this.selectors.tooltip);
+    await expect(tooltip).toBeVisible();
+    return tooltip.innerText();
+  }
+
+  async expectDonutKeyboardAccessible(): Promise<void> {
+    const arc = this.page.locator(`${this.selectors.analytics} .viz-donut-arc[tabindex="0"]`).first();
+    await expect(arc).toHaveAttribute('aria-label', /\d+\s?%/);
+    await arc.focus();
+    await expect(arc).toBeFocused();
   }
 
   async expectNoHorizontalPageOverflow(): Promise<void> {
@@ -256,272 +319,50 @@ export class HomePage extends BasePage {
     expect(overflow.body).toBe(false);
   }
 
-  async expectFavoriteUnavailable(): Promise<void> {
-    await expect(this.page.locator(this.selectors.favoriteReplica)).toContainText('Este análisis no tiene datos en el período actual.');
-  }
-
-  async expectFavoriteReplicaChart(): Promise<void> {
-    await expect(this.page.locator(this.selectors.favoriteReplica).locator('canvas')).toHaveCount(1);
-    await expect(this.page.locator(this.selectors.favoriteReplica).locator('canvas')).toBeVisible();
-  }
-
-  async expectFixedMetricsHaveNoStars(): Promise<void> {
-    await expect(this.page.locator('.desktop-home-stats > .desktop-stat-card .analytics-favorite-toggle')).toHaveCount(0);
-    await expect(this.page.locator('.desktop-stat-card')).toHaveCount(3);
-  }
-
-  async expectDesktopSummaryNavigationHidden(): Promise<void> {
-    await expect(this.page.locator('.navbar-item[data-route="/summary"]')).toBeHidden();
-    await expect(this.page.getByRole('tab', { name: 'Resumen', exact: true })).toBeVisible();
-  }
-
-  async expectMobileSummaryNavigationAvailable(): Promise<void> {
-    await expect(this.page.locator('.navbar-item[data-route="/summary"]')).toBeVisible();
-  }
-
-  async openSummaryFromMobileNavigation(): Promise<void> {
-    await this.page.locator('.navbar-item[data-route="/summary"]').click();
-  }
-
-  async expectSummaryRouteAvailable(): Promise<void> {
-    await expect(this.page).toHaveURL(/#\/summary(?:\?|$)/);
-    await expect(this.page.locator('.stats-row')).toBeVisible();
-  }
-
-  async expectDesktopMonthCenteredAndLarger(): Promise<void> {
-    const layout = await this.page.locator(this.selectors.controls).evaluate(controls => {
-      const controlBounds = controls.getBoundingClientRect();
-      const month = controls.querySelector('.desktop-month-selector')!;
-      const monthBounds = month.getBoundingClientRect();
-      const label = month.querySelector('h2')!;
-      const actions = controls.querySelector('.desktop-control-actions')!;
-      const actionBounds = actions.getBoundingClientRect();
-      return {
-        centered: Math.abs((monthBounds.left + monthBounds.right) / 2 - (controlBounds.left + controlBounds.right) / 2) < 2,
-        larger: parseFloat(getComputedStyle(label).fontSize) > parseFloat(getComputedStyle(controls).fontSize),
-        separated: monthBounds.left >= actionBounds.right || monthBounds.right <= actionBounds.left,
-      };
-    });
-    expect(layout.centered).toBe(true);
-    expect(layout.larger).toBe(true);
-    expect(layout.separated).toBe(true);
-  }
-
-  async expectDesktopMonthArrowsVisibleAndSeparated(): Promise<void> {
-    const layout = await this.page.locator('.desktop-month-selector').evaluate(selector => {
-      const buttons = Array.from(selector.querySelectorAll('button'));
-      const label = selector.querySelector('h2')!;
-      const selectorBounds = selector.getBoundingClientRect();
-      const previous = buttons[0].getBoundingClientRect();
-      const month = label.getBoundingClientRect();
-      const next = buttons[1].getBoundingClientRect();
-      const pointHits = (button: Element, rect: DOMRect) => {
-        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-        return hit === button || button.contains(hit);
-      };
-      return {
-        buttonsPresent: buttons.length === 2,
-        buttonsVisible: buttons.every(button => {
-          const bounds = button.getBoundingClientRect();
-          return getComputedStyle(button).visibility === 'visible'
-            && bounds.width >= 40
-            && bounds.height >= 40
-            && bounds.left >= selectorBounds.left
-            && bounds.right <= selectorBounds.right;
-        }),
-        columnsSeparated: previous.right <= month.left && month.right <= next.left,
-        buttonsClickable: pointHits(buttons[0], previous) && pointHits(buttons[1], next),
-      };
-    });
-    expect(layout.buttonsPresent).toBe(true);
-    expect(layout.buttonsVisible).toBe(true);
-    expect(layout.columnsSeparated).toBe(true);
-    expect(layout.buttonsClickable).toBe(true);
-  }
-
-  async persistCategoryBreakdownFavoriteAndReload(): Promise<void> {
-    await this.page.evaluate(() => localStorage.setItem('pate_home_favorite', JSON.stringify({
-      type: 'category-breakdown',
-      key: 'category-breakdown',
-      label: 'Desglose por categoría',
-    })));
-    await this.page.reload();
-    await this.page.waitForSelector('.desktop-home-workspace', { state: 'visible' });
-  }
-
-  async hoverChartPoint(label: string): Promise<string> {
-    const card = this.page.locator('[data-favorite-label]').filter({ hasText: label }).first();
-    const canvas = card.locator('canvas').first();
-    await expect(canvas).toBeVisible();
-    await canvas.scrollIntoViewIfNeeded();
-    await expect(canvas).toHaveAttribute('tabindex', '0');
-    const point = await canvas.evaluate(element => {
-      const chart = element as HTMLCanvasElement & { __chartHitTest?: (x: number, y: number) => unknown };
-      const width = chart.clientWidth;
-      const height = chart.clientHeight;
-      if (!chart.__chartHitTest) throw new Error('El gráfico no tiene hit testing configurado');
-      for (let y = 4; y < height; y += 4) {
-        for (let x = 4; x < width; x += 4) {
-          if (chart.__chartHitTest(x, y)) return { x, y };
-        }
-      }
-      throw new Error('No se encontró un punto interactivo en el gráfico');
-    });
-    await canvas.hover({ position: point });
-    const tooltip = card.locator(this.selectors.chartTooltip);
-    await expect(tooltip).toBeVisible();
-    const isFavorite = await card.evaluate(element => element.classList.contains('desktop-favorite-replica'));
-    if (isFavorite) {
-      const clipped = await tooltip.evaluate(element => {
-        const favorite = element.closest('.desktop-favorite-replica');
-        for (let parent = element.parentElement; parent && favorite?.contains(parent); parent = parent.parentElement) {
-          const style = getComputedStyle(parent);
-          if ([style.overflowX, style.overflowY].some(value => value === 'hidden' || value === 'clip' || value === 'auto' || value === 'scroll')) return true;
-        }
-        return false;
-      });
-      expect(clipped).toBe(false);
-    }
-    return tooltip.innerText();
-  }
-
-  async expectChartTooltipKeyboard(label: string): Promise<void> {
-    const card = this.page.locator('[data-favorite-label]').filter({ hasText: label }).first();
-    const canvas = card.locator('canvas').first();
-    await expect(canvas).toHaveAttribute('tabindex', '0');
-    await canvas.focus();
-    await canvas.press('Enter');
-    await expect(card.locator(this.selectors.chartTooltip)).toBeVisible();
-  }
-
-  async openAnalyticsTab(label: string): Promise<void> {
-    await this.page.getByRole('tab', { name: label }).click();
-    await expect(this.page.getByRole('tab', { name: label })).toHaveAttribute('aria-selected', 'true');
-  }
-
-  async expectDesktopControlOrder(): Promise<void> {
-    const order = await this.page.locator(this.selectors.controls).locator(':scope > *').evaluateAll(nodes =>
-      nodes.map(node => node.classList.contains('desktop-new-transaction')
-        ? 'Nueva transacción'
-        : node.classList.contains('desktop-control-actions')
-          ? Array.from(node.children, child => child.classList.contains('desktop-new-transaction')
-            ? 'Nueva transacción'
-            : child.classList.contains('desktop-eye-toggle')
-              ? 'Privacidad'
-              : child.classList.contains('desktop-filter-btn') ? 'Filtro' : 'Otro').join(',')
-          : node.classList.contains('desktop-month-selector') ? 'Mes' : 'Otro')
-    );
-    expect(order).toEqual(['Nueva transacción,Privacidad,Filtro', 'Mes']);
-  }
-
-  async expectThreePrimaryCards(): Promise<void> {
-    await expect(this.page.locator('.desktop-home-stats > .desktop-stat-card:not(.desktop-favorite-card)')).toHaveCount(3);
-  }
-
-  async expectDesktopMetricIconsAndTransactionLabel(): Promise<void> {
-    for (const id of ['ingresos', 'gastos', 'ahorro']) {
-      const icon = this.page.locator(`.desktop-stat-${id} .desktop-stat-icon svg`);
-      await expect(icon).toHaveCount(1);
-      await expect(icon).toHaveAttribute('aria-hidden', 'true');
-    }
-
-    const button = this.page.getByRole('button', { name: 'Nueva transacción', exact: true });
-    await expect(button).toBeVisible();
-    await expect(button).toHaveText('Nueva transacción');
-  }
-
-  async expectPrivacyState(hidden: boolean): Promise<void> {
-    const eye = this.page.locator(this.selectors.eyeToggle);
-    await expect(eye).toHaveAttribute('aria-pressed', String(hidden));
-    await expect(eye).toHaveAttribute('aria-label', hidden ? 'Métricas principales ocultas' : 'Métricas principales visibles');
-    const privateValues = this.page.locator('#page-content [data-public-value]');
-    const displayedValues = await privateValues.allTextContents();
-    if (hidden) {
-      expect(displayedValues.length).toBeGreaterThan(0);
-      expect(displayedValues.every(value => value === '••••••')).toBe(true);
-    } else {
-      const valuesMatch = await privateValues.evaluateAll(elements => elements.every(element => (element as HTMLElement).innerText === (element as HTMLElement).dataset.publicValue));
-      expect(valuesMatch).toBe(true);
-    }
-  }
-
   async expectDesktopLayoutWithinViewport(): Promise<void> {
-    const withinViewport = await this.page.locator('#page-content').evaluate(element => {
+    const layout = await this.page.locator('#page-content').evaluate(element => {
       const bounds = element.getBoundingClientRect();
-      const cards = Array.from(element.querySelectorAll('.desktop-home-stats > *'), card => card.getBoundingClientRect());
-      const controls = element.querySelector('.desktop-home-controls')!.getBoundingClientRect();
-      const month = element.querySelector('.desktop-month-selector')!.getBoundingClientRect();
-      const actions = element.querySelector('.desktop-control-actions')!.getBoundingClientRect();
-      const overlap = month.left < actions.right && month.right > actions.left
-        && month.top < actions.bottom && month.bottom > actions.top;
-      const centered = Math.abs((month.left + month.right) / 2 - (controls.left + controls.right) / 2) < 2;
-      return bounds.right <= window.innerWidth + 1
-        && cards.every(card => card.width > 0 && card.right <= window.innerWidth + 1)
-        && controls.right <= window.innerWidth + 1
-        && !overlap
-        && centered;
+      const head = element.querySelector('.page-home .page-head')!.getBoundingClientRect();
+      const month = element.querySelector('.page-home .month-nav')!.getBoundingClientRect();
+      const actions = element.querySelector('.page-home .page-actions')!.getBoundingClientRect();
+      const blocks = Array.from(element.querySelectorAll('.flow-hero, .wallet, .ledger, .home-analytics'), node => node.getBoundingClientRect());
+      const overlap = month.left < actions.right && month.right > actions.left && month.top < actions.bottom && month.bottom > actions.top;
+      return {
+        inside: bounds.right <= window.innerWidth + 1 && blocks.every(block => block.width > 0 && block.right <= window.innerWidth + 1),
+        overlap,
+        centered: Math.abs((month.left + month.right) / 2 - (head.left + head.right) / 2) < 2,
+      };
     });
-    expect(withinViewport).toBe(true);
+    expect(layout.inside).toBe(true);
+    expect(layout.overlap).toBe(false);
+    expect(layout.centered).toBe(true);
   }
 
-  async navigateMonth(direction: 'prev' | 'next'): Promise<void> {
-    const nav = this.page.locator(this.selectors.monthNav);
-    await nav.waitFor({ state: 'visible' });
-    const previousMonth = await nav.locator('h2').innerText();
-    const button = nav.locator('button').nth(direction === 'prev' ? 0 : 1);
-    await button.click();
-    await expect(this.page.locator(this.selectors.monthLabel)).not.toHaveText(previousMonth);
-  }
-
-  async getMonthLabel(): Promise<string> {
-    return this.page.locator(this.selectors.monthLabel).innerText();
-  }
-
+  // ---------------------------------------------------------------------------
+  // Transactions.
   async createIncome(titulo: string, monto: number, clasificacion: 'A' | 'B' | 'Mixto', options: { fecha?: string; montoA?: number; montoB?: number; ivaPorcentaje?: number; accountName?: string } = {}): Promise<void> {
     await this.submitTransaction({
-      tipo: 'income',
-      titulo,
-      monto,
-      fecha: options.fecha,
-      clasificacion,
-      montoA: options.montoA,
-      montoB: options.montoB,
-      ivaPorcentaje: options.ivaPorcentaje,
-      accountName: options.accountName,
+      tipo: 'income', titulo, monto, fecha: options.fecha, clasificacion,
+      montoA: options.montoA, montoB: options.montoB, ivaPorcentaje: options.ivaPorcentaje, accountName: options.accountName,
     });
   }
 
   async createRefund(categoryName: string, titulo: string, monto: number, fecha?: string, accountName?: string): Promise<void> {
-    await this.submitTransaction({
-      tipo: 'refund',
-      categoryName,
-      titulo,
-      monto,
-      fecha,
-      accountName,
-    });
+    await this.submitTransaction({ tipo: 'refund', categoryName, titulo, monto, fecha, accountName });
   }
 
   async createRecurringExpense(categoryName: string, titulo: string, monto: number, fecha?: string, clasificacion: 'fijo' | 'variable' = 'fijo', accountName?: string): Promise<void> {
     await this.submitTransaction({
-      tipo: 'expense',
-      categoryName,
-      titulo,
-      monto,
-      fecha,
-      clasificacion,
-      recurrent: true,
-      frecuencia: 'monthly',
-      indeterminado: true,
-      accountName,
+      tipo: 'expense', categoryName, titulo, monto, fecha, clasificacion,
+      recurrent: true, frecuencia: 'monthly', indeterminado: true, accountName,
     });
   }
 
   private async openTransactionOptions(titulo: string): Promise<void> {
-    const item = this.page.locator(this.selectors.transactionItem).filter({ hasText: titulo });
+    const item = this.page.locator(this.selectors.transactionItem).filter({ has: this.page.locator('.tx-title', { hasText: titulo }) }).first();
     await item.waitFor({ state: 'visible' });
     await item.click();
-    await expect(this.page.locator('.modal-overlay h3')).toContainText('Transacción', { timeout: 5000 });
+    await expect(this.page.locator(this.selectors.modalTitle)).toContainText('Detalle del movimiento', { timeout: 5000 });
   }
 
   async editTransaction(titulo: string, nuevoTitulo: string, nuevoMonto?: number): Promise<void> {
@@ -529,13 +370,10 @@ export class HomePage extends BasePage {
     await this.page.locator('.modal-overlay button:has-text("Editar")').click();
     const form = new TransactionForm(this.page);
     await form.waitForOpen();
-    if (nuevoTitulo) {
-      await form.fillTitle(nuevoTitulo);
-    }
-    if (nuevoMonto !== undefined) {
-      await form.fillAmount(nuevoMonto);
-    }
+    if (nuevoTitulo) await form.fillTitle(nuevoTitulo);
+    if (nuevoMonto !== undefined) await form.fillAmount(nuevoMonto);
     await form.save();
+    await this.waitForHome();
   }
 
   async editTransactionComments(titulo: string, comments: string): Promise<void> {
@@ -545,21 +383,23 @@ export class HomePage extends BasePage {
     await form.waitForOpen();
     await form.fillComments(comments);
     await form.save();
+    await this.waitForHome();
   }
 
   async expectTransactionCommentsInDetailAndEdit(titulo: string, comments: string): Promise<void> {
     await this.openTransactionOptions(titulo);
-    const details = this.page.locator('.modal-overlay .transaction-comments');
-    await expect(details).toBeVisible();
-    await expect(details).toContainText(comments);
+    const row = this.page.locator('.modal-overlay .detail-list > div').filter({ has: this.page.locator('dt', { hasText: 'Comentarios' }) });
+    await expect(row).toBeVisible();
+    await expect(row.locator('dd')).toHaveText(comments);
     await expect(this.page.locator('.modal-overlay img')).toHaveCount(0);
     await this.page.locator('.modal-overlay button:has-text("Editar")').click();
     await expect(this.page.locator('#transaction-comments')).toHaveValue(comments);
     await this.page.locator('.modal-overlay button:has-text("Cancelar")').click();
+    await this.page.waitForSelector('.modal-overlay', { state: 'detached', timeout: 10000 });
   }
 
   async expectDesktopTransactionCommentTooltip(titulo: string, comments: string): Promise<void> {
-    const item = this.page.locator('.desktop-transaction-item').filter({ hasText: titulo });
+    const item = this.page.locator(this.selectors.transactionItem).filter({ has: this.page.locator('.tx-title', { hasText: titulo }) }).first();
     await expect(item).toHaveAttribute('title', `Comentarios: ${comments}`);
     await expect(item).not.toContainText(comments);
     await item.hover();
@@ -568,7 +408,6 @@ export class HomePage extends BasePage {
   async deleteTransaction(titulo: string): Promise<void> {
     await this.openTransactionOptions(titulo);
     await this.page.locator('.modal-overlay button:has-text("Eliminar")').click();
-    // Wait for the list to refresh and the item to disappear.
     await this.expectTransactionNotVisible(titulo);
   }
 }

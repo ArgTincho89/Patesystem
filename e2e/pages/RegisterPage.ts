@@ -41,7 +41,7 @@ export class RegisterPage extends BasePage {
   }
 
   async expectRegistered(): Promise<void> {
-    await this.page.waitForSelector('#navbar', { state: 'visible' });
+    await this.page.waitForSelector('body.is-signed-in #navbar', { state: 'attached' });
     await this.waitForUrlHash('/home');
   }
 }

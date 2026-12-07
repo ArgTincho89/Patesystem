@@ -30,7 +30,7 @@ export class TransactionForm {
   }
 
   async waitForOpen(): Promise<void> {
-    await expect(this.modal.locator('h3')).toBeVisible();
+    await expect(this.modal.locator('#modal-title')).toBeVisible();
   }
 
   async selectType(type: TransactionType): Promise<void> {
@@ -81,7 +81,10 @@ export class TransactionForm {
     };
     const labelText = labelMap[value];
     const label = this.modal.locator('.classification-options label').filter({ hasText: new RegExp(`^\\s*${labelText}\\s*$`) });
-    await label.locator('input[type="checkbox"]').check();
+    // The chips hide their checkbox; clicking the chip toggles it.
+    const checkbox = label.locator('input[type="checkbox"]');
+    if (!(await checkbox.isChecked())) await label.click();
+    await expect(checkbox).toBeChecked();
   }
 
   async fillMixto(montoA: number, montoB: number): Promise<void> {
@@ -97,14 +100,15 @@ export class TransactionForm {
 
   async setRecurringMonthly(): Promise<void> {
     const recurringGroup = this.modal.locator('.recurring-section');
-    const recurrentCheckbox = recurringGroup.locator('label').filter({ hasText: 'Recurrente' }).locator('input[type="checkbox"]');
-    await recurrentCheckbox.check();
-    const freqSelect = recurringGroup.locator('select.form-control');
+    const recurrentLabel = recurringGroup.locator('label').filter({ hasText: 'Se repite' });
+    if (!(await recurrentLabel.locator('input[type="checkbox"]').isChecked())) await recurrentLabel.click();
+    const freqSelect = recurringGroup.locator('#transaction-frequency');
     await freqSelect.waitFor({ state: 'visible' });
     await freqSelect.selectOption({ value: 'monthly' });
     // Use indeterminate end date for simplicity.
-    const indeterminado = recurringGroup.locator('label').filter({ hasText: 'Indeterminado' }).locator('input[type="checkbox"]');
-    await indeterminado.check();
+    const indeterminado = recurringGroup.locator('label').filter({ hasText: 'Sin fecha de fin' });
+    if (!(await indeterminado.locator('input[type="checkbox"]').isChecked())) await indeterminado.click();
+    await expect(indeterminado.locator('input[type="checkbox"]')).toBeChecked();
   }
 
   async save(): Promise<void> {

@@ -42,16 +42,15 @@ When('selecciono la experiencia {string} con ancho {int}', async function (this:
   await this.page!.setViewportSize({ width, height: 900 });
   await this.page!.evaluate(value => localStorage.setItem('pate_experience', value), selected);
   await this.page!.reload();
-  if (selected === 'desktop') await this.page!.waitForSelector('.desktop-home-workspace', { state: 'visible' });
-  else await this.page!.waitForSelector('.fab', { state: 'visible' });
+  await this.page!.waitForSelector(`body.${selected}-mode #navbar`, { state: 'attached' });
 });
 
 Then('el menú de Configuración y las tarjetas EUR y USD están disponibles', async function (this: PateSystemWorld) {
   const settings = new AccountSettingsPage(this.page!);
   await settings.expectHomeAccountCards(['Cuenta principal', 'USD wallet']);
-  await expect(this.page!.locator('.home-accounts .account-card')).toHaveCount(2);
-  await expect(this.page!.locator('.home-accounts')).toContainText('EUR');
-  await expect(this.page!.locator('.home-accounts')).toContainText('USD');
+  await expect(this.page!.locator('.wallet .wcard')).toHaveCount(2);
+  await expect(this.page!.locator('.wallet')).toContainText('EUR');
+  await expect(this.page!.locator('.wallet')).toContainText('USD');
 });
 
 When('abro Cuentas desde Configuración', async function (this: PateSystemWorld) {
@@ -65,8 +64,8 @@ Then('Configuración muestra las dos cuentas conciliadas', async function (this:
 });
 
 When('vuelvo a Inicio desde la navegación', async function (this: PateSystemWorld) {
-  await this.page!.locator('#navbar [data-route="/home"]').click();
-  await expect(this.page!.locator('.home-accounts')).toBeVisible();
+  await new AccountSettingsPage(this.page!).openNavigationRoute('/home');
+  await expect(this.page!.locator('.page-home .wallet')).toBeVisible();
 });
 
 When('registro el ingreso EUR {string} de {float}', async function (this: PateSystemWorld, title: string, amount: number) {
@@ -150,11 +149,13 @@ Then('el gasto futuro no suma al total y el gasto de hoy sí se incluye', async 
 
 When('oculto los importes de las cuentas', async function (this: PateSystemWorld) {
   await new HomePage(this.page!).navigate();
-  await this.page!.locator('.account-privacy-toggle').click();
+  const privacy = this.page!.locator('.page-home .page-actions button[aria-pressed]');
+  await privacy.click();
+  await expect(this.page!.locator('.page-home .page-actions button[aria-pressed]')).toHaveAttribute('aria-pressed', 'true');
 });
 
 Then('los saldos de las tarjetas están ocultos', async function (this: PateSystemWorld) {
-  const values = this.page!.locator('.home-accounts .account-card-balance');
+  const values = this.page!.locator('.wallet .wcard-balance');
   await expect(values).toHaveCount(2);
   await expect(values).toHaveText(['••••••', '••••••']);
 });
@@ -165,7 +166,7 @@ When('abro Avisos desde Configuración', async function (this: PateSystemWorld) 
 
 Then('el aviso USD aparece y su importe está oculto', async function (this: PateSystemWorld) {
   await new AccountSettingsPage(this.page!).expectAccountAndAlertAmountsHidden('USD wallet');
-  await expect(this.page!.locator('.account-alert-row')).toContainText('Future USD rent');
+  await expect(this.page!.locator('.alert-row').filter({ hasText: 'USD wallet' }).first()).toContainText('Future USD rent');
 });
 
 When('abro el detalle de la cuenta USD', async function (this: PateSystemWorld) {

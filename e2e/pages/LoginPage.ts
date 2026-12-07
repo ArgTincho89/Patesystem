@@ -38,7 +38,7 @@ export class LoginPage extends BasePage {
     await submitButton.waitFor({ state: 'visible' });
     await submitButton.click();
 
-    await this.page.waitForSelector('#navbar', { state: 'visible', timeout: 15000 });
+    await this.page.waitForSelector('body.is-signed-in #navbar', { state: 'attached', timeout: 15000 });
   }
 
   async register(user: TestUser): Promise<void> {
@@ -50,7 +50,7 @@ export class LoginPage extends BasePage {
   }
 
   async expectLoggedIn(): Promise<void> {
-    await this.page.waitForSelector('#navbar', { state: 'visible', timeout: 10000 });
+    await this.page.waitForSelector('body.is-signed-in #navbar', { state: 'attached', timeout: 10000 });
   }
 
   async expectVisible(): Promise<void> {

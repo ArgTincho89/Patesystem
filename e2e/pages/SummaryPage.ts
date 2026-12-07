@@ -1,13 +1,14 @@
 import { Page, expect, Locator } from '@playwright/test';
 import { BasePage } from './BasePage';
+import { expectAmount, splitLabelAmount } from './amount';
 
+/** Resumen (mobile experience page; in Escritorio the same content lives in Inicio > Analítica). */
 export class SummaryPage extends BasePage {
   readonly selectors = {
-    navbar: '#navbar',
-    summarySection: '.summary-section',
-    statIngresos: '.stat-card:has-text("Ingresos")',
-    statGastos: '.stat-card:has-text("Gastos")',
-    statAhorro: '.stat-card:has-text("Ahorro")',
+    navbar: 'body.is-signed-in #navbar',
+    page: '.page-summary:not(.is-loading)',
+    resultStrip: '.page-summary .result-strip',
+    panelTitle: '.section-title',
   };
 
   constructor(page: Page) {
@@ -16,48 +17,63 @@ export class SummaryPage extends BasePage {
 
   async navigate(): Promise<void> {
     await this.goto('/summary');
-    await this.page.waitForSelector(this.selectors.navbar, { state: 'visible' });
+    await this.page.waitForSelector(this.selectors.navbar, { state: 'attached' });
+    await this.page.waitForSelector(this.selectors.page, { state: 'visible' });
     await this.page.waitForLoadState('networkidle');
   }
 
+  private figure(label: string): Locator {
+    return this.page.locator('.page-summary .result-figure').filter({ has: this.page.locator('.result-label', { hasText: label }) });
+  }
+
   async expectSummaryLoaded(): Promise<void> {
-    await expect(this.page.locator(this.selectors.statIngresos)).toBeVisible();
-    await expect(this.page.locator(this.selectors.statGastos)).toBeVisible();
-    await expect(this.page.locator(this.selectors.statAhorro)).toBeVisible();
+    await expect(this.figure('Ingresos')).toBeVisible();
+    await expect(this.figure('Gastos netos')).toBeVisible();
+    await expect(this.figure('Ahorro')).toBeVisible();
   }
 
   async expectIvaBadge(amountText: string): Promise<void> {
-    const badge = this.page.locator('.category-badge').filter({ hasText: 'IVA acumulado' });
-    await expect(badge).toContainText(amountText);
+    const note = this.page.locator('.page-summary .panel-foot').filter({ hasText: 'IVA acumulado' });
+    await expect(note).toBeVisible();
+    await expectAmount(note, amountText);
+  }
+
+  private panel(title: string): Locator {
+    return this.page.locator('.page-summary .panel').filter({ has: this.page.locator(this.selectors.panelTitle, { hasText: title }) });
   }
 
   async expectChartTitle(title: string): Promise<void> {
-    await expect(this.page.locator('.chart-title').filter({ hasText: title })).toBeVisible();
+    await expect(this.panel(title).first()).toBeVisible();
+  }
+
+  private async expectSplitLegend(title: string, text: string): Promise<void> {
+    const { label, amount } = splitLabelAmount(text);
+    const row = this.panel(title).locator('.split-legend > div').filter({ has: this.page.locator('dt', { hasText: new RegExp(`^\\s*${label}\\s*$`) }) });
+    await expect(row).toHaveCount(1);
+    await expectAmount(row.locator('.split-amount'), amount);
   }
 
   async expectFvLegendContains(text: string): Promise<void> {
-    const legend = this.page.locator('.fv-legend');
-    await expect(legend).toContainText(text);
+    await this.expectSplitLegend('Fijo vs Variable', text);
   }
 
   async expectIncomeABLegendContains(text: string): Promise<void> {
-    const card = this.page.locator('.chart-container').filter({ hasText: 'Ingresos A vs B' });
-    await expect(card.locator('.fv-legend')).toContainText(text);
+    await this.expectSplitLegend('Ingresos A vs B', text);
   }
 
   async expectCategoryBar(categoryName: string, amountText: string): Promise<void> {
-    const section = this.page.locator('.summary-section');
-    const row = section.locator('div').filter({ hasText: categoryName }).first();
-    await expect(row).toContainText(amountText);
-    await expect(row.locator('.category-bar-fill')).toBeVisible();
+    const row = this.page.locator('.page-summary .bk-row').filter({ has: this.page.locator('.bk-name', { hasText: categoryName }) }).first();
+    await expect(row).toBeVisible();
+    await expectAmount(row.locator('.bk-amount'), amountText);
+    await expect(row.locator('.bk-bar > i')).toBeVisible();
   }
 
   async expectGoalProgressLabel(label: string): Promise<void> {
-    await expect(this.page.locator('.goal-progress-card').filter({ hasText: label })).toBeVisible();
+    await expect(this.page.locator('.page-summary .glance-item').filter({ hasText: label })).toBeVisible();
   }
 
   async expectGoalProgressPercentage(label: string, percentage: string): Promise<void> {
-    const card = this.page.locator('.goal-progress-card').filter({ hasText: label });
-    await expect(card.locator('.goal-progress-pct')).toContainText(percentage);
+    const item = this.page.locator('.page-summary .glance-item').filter({ hasText: label });
+    await expect(item.locator('.glance-pct')).toContainText(percentage);
   }
 }
