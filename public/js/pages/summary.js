@@ -3,640 +3,281 @@ const SummaryPage = {
 
   async render(params) {
     const content = $('#page-content');
-    const navbar = $('#navbar');
-    navbar.style.display = '';
-    content.style.paddingBottom = '';
-
-    this.currentMonth = params?.month || getCurrentMonth();
-    content.innerHTML = '<div class="loading">Cargando...</div>';
+    this.currentMonth = params?.month || this.currentMonth || getCurrentMonth();
+    const month = this.currentMonth;
+    if (!content.querySelector('.page-summary')) {
+      content.innerHTML = '<div class="page page-summary is-loading" aria-busy="true"><div class="page-head"><div class="skeleton skeleton-title"></div></div><div class="skeleton skeleton-hero"></div></div>';
+    }
 
     try {
-      const [summary, goals, burnRate] = await Promise.all([
-        API.summary.get(this.currentMonth),
-        API.goals.list(this.currentMonth).catch(() => []),
-        API.summary.burnRate(this.currentMonth, 1).catch(() => null)
+      // In the mobile experience Resumen also holds the daily heatmap that Inicio drops.
+      const mobile = !App.isDesktop();
+      const [summary, burnRate, categories, transactions] = await Promise.all([
+        API.summary.get(month),
+        API.summary.burnRate(month, 1).catch(() => null),
+        API.categories.list(),
+        mobile ? API.transactions.list(month).catch(() => null) : null
       ]);
-      this.renderContent(content, summary, goals, burnRate);
+      if (month !== this.currentMonth) return;
+      this.renderContent(content, summary, burnRate, categories, transactions);
     } catch (err) {
-      content.innerHTML = `<div class="empty-state"><p>Error: ${err.message}</p></div>`;
+      content.replaceChildren(HomePage.errorState(err.message));
     }
   },
 
-  renderContent(content, summary, goals, burnRate, options = {}) {
-    content.innerHTML = '';
-
-    if (!options.hideMonthNav) {
-      const monthNav = createMonthSelector(this.currentMonth, (newMonth) => {
-        this.currentMonth = newMonth;
-        Router.navigate(`/summary?month=${newMonth}`);
-      }, { allowFuture: true });
-      content.appendChild(monthNav);
-    }
-
-    if (!options.suppressStats) {
-      const statsRow = create('div', { className: 'stats-row' });
-      const savingsColor = summary.ahorro >= 0 ? 'var(--success)' : 'var(--danger)';
-      const savingsSign = summary.ahorro >= 0 ? '+' : '';
-
-      statsRow.appendChild(this.createStat('Ingresos', formatearEuro(summary.ingresos), 'var(--income-color)'));
-      statsRow.appendChild(this.createStat('Gastos', formatearEuro(summary.gastosNetos), 'var(--expense-color)'));
-      statsRow.appendChild(this.createStat('Ahorro', `${savingsSign}${formatearEuro(summary.ahorro)}`, savingsColor));
-      content.appendChild(statsRow);
-    }
-
-    if (summary.currencyTotals?.length) {
-      const totalsCard = create('section', { className: 'settings-card currency-totals', 'aria-label': 'Totales mensuales separados por moneda' });
-      const totalsHeading = create('div', { className: 'settings-section-heading' });
-      totalsHeading.appendChild(create('h3', { textContent: 'Totales por moneda' }));
-      const privacyButton = create('button', {
-        className: 'btn btn-sm btn-ghost', type: 'button',
-        textContent: localStorage.getItem('pate_hide_income') === 'true' ? 'Mostrar importes' : 'Ocultar importes'
-      });
-      on(privacyButton, 'click', () => {
-        const hidden = localStorage.getItem('pate_hide_income') !== 'true';
-        localStorage.setItem('pate_hide_income', String(hidden));
-        $$('.currency-totals [data-public-value]').forEach(value => { value.textContent = hidden ? '••••••' : value.dataset.publicValue; });
-        privacyButton.textContent = hidden ? 'Mostrar importes' : 'Ocultar importes';
-      });
-      totalsHeading.appendChild(privacyButton);
-      totalsCard.appendChild(totalsHeading);
-      summary.currencyTotals.forEach(total => {
-        const row = create('div', { className: 'account-alert-row' });
-        row.appendChild(create('strong', { textContent: total.currency }));
-        const values = create('span', { className: 'sensitive-value' });
-        const value = `Original ${formatearMoneda(total.originalIncome, total.currency)} · Normalización ${formatearMoneda(total.normalizedIncome, total.currency)} · Representado ${formatearMoneda(total.income, total.currency)} · Gastos ${formatearMoneda(total.expenses, total.currency)} · Ahorro ${formatearMoneda(total.savings, total.currency)}`;
-        values.dataset.publicValue = value;
-        values.textContent = localStorage.getItem('pate_hide_income') === 'true' ? '••••••' : value;
-        row.appendChild(values);
-        totalsCard.appendChild(row);
-      });
-      content.appendChild(totalsCard);
-    }
-
-    if (goals && goals.length > 0) {
-      goals.forEach(goal => {
-        const goalCard = this.renderGoalProgress(goal, summary);
-        goalCard.dataset.analyticsGroup = 'metas';
-        goalCard.dataset.favoriteType = 'goal';
-        goalCard.dataset.favoriteKey = String(goal.id ?? `${goal.tipo}:${goal.categoryId ?? goal.modo ?? 'general'}`);
-        goalCard.dataset.favoriteLabel = goalCard.querySelector('.goal-progress-label')?.textContent || 'Meta';
-        content.appendChild(goalCard);
-      });
-    }
-
-    if (burnRate && burnRate.currentMonth && burnRate.currentMonth.length > 0) {
-      const burnCard = this.renderBurnRate(burnRate);
-      burnCard.dataset.analyticsGroup = 'resumen';
-      burnCard.dataset.favoriteType = 'burn-rate';
-      burnCard.dataset.favoriteKey = 'burn-rate';
-      burnCard.dataset.favoriteLabel = 'Ritmo de gasto';
-      content.appendChild(burnCard);
-    }
-
-    const chartCats = summary.porCategoria.filter(c => !c.parentId && c.neto > 0);
-
-    if (chartCats.length > 0) {
-      const chartCard = create('div', { className: 'chart-container' });
-      chartCard.dataset.analyticsGroup = 'categorias';
-      chartCard.dataset.favoriteType = 'category-chart';
-      chartCard.dataset.favoriteKey = 'expense-distribution';
-      chartCard.dataset.favoriteLabel = 'Distribución de gastos';
-      chartCard.appendChild(create('div', { className: 'chart-title', textContent: 'Distribución de gastos' }));
-
-      const chartWrapper = create('div', { style: { display: 'flex', justifyContent: 'center' } });
-      const canvas = create('canvas', { className: 'chart-canvas', role: 'img', 'aria-label': 'Gráfico de distribución de gastos por categoría' });
-      chartWrapper.appendChild(canvas);
-      chartCard.appendChild(chartWrapper);
-
-      const legend = create('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '16px', justifyContent: 'center' } });
-      chartCats.forEach(cat => {
-        const item = create('div', { className: 'category-badge' });
-        item.appendChild(create('span', {
-          className: 'category-dot',
-          style: { background: cat.color || '#6c6c7c' }
-        }));
-        item.appendChild(document.createTextNode(`${cat.nombre} (${formatearEuro(cat.neto)})`));
-        legend.appendChild(item);
-      });
-      chartCard.appendChild(legend);
-      content.appendChild(chartCard);
-
-      const segments = chartCats.map(cat => ({
-        value: cat.neto,
-        color: cat.color || '#6c6c7c',
-        label: cat.nombre
-      }));
-      requestAnimationFrame(() => {
-        Charts.drawDonut(canvas, segments, 200);
-      });
-    }
-
-    const catSection = create('div', { className: 'summary-section' });
-    catSection.dataset.analyticsGroup = 'categorias';
-    let breakdownContent = catSection;
-    if (options.categoryDisclosure) {
-      const details = create('details', { className: 'desktop-category-disclosure' });
-      details.appendChild(create('summary', { textContent: 'Desglose por categoría' }));
-      breakdownContent = create('div', { className: 'desktop-category-breakdown-scroll' });
-      details.appendChild(breakdownContent);
-      catSection.appendChild(details);
-    } else {
-      catSection.appendChild(create('h3', {
-        textContent: 'Desglose por categoría',
-        style: { marginBottom: '16px' }
-      }));
-    }
-
-    const flatCats = summary.porCategoria.filter(c => c.neto > 0);
-    if (flatCats.length === 0) {
-      breakdownContent.appendChild(create('p', {
-        textContent: 'No hay gastos este mes',
-        className: 'text-muted text-center'
-      }));
-    } else {
-      const maxNeto = Math.max(...flatCats.map(c => c.neto), 1);
-
-      const renderBreakdown = (cat, depth) => {
-        const pct = summary.gastosNetos > 0 ? ((cat.neto / summary.gastosNetos) * 100).toFixed(1) : '0.0';
-        const barWidth = (cat.neto / maxNeto) * 100;
-
-        const row = create('div', { style: { marginBottom: '12px', paddingLeft: `${depth * 16}px` } });
-        row.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-            <span class="category-badge">
-              <span class="category-dot" style="background:${cat.color || '#6c6c7c'}"></span>
-              ${cat.nombre}
-            </span>
-            <span style="font-weight:600;">${formatearEuro(cat.neto)} <span style="color:var(--text-muted); font-weight:400; font-size:var(--font-sm);">(${pct}%)</span></span>
-          </div>
-          <div class="category-bar-track">
-            <div class="category-bar-fill" style="width:${barWidth}%; background:${cat.color || '#6c6c7c'};"></div>
-          </div>
-        `;
-        breakdownContent.appendChild(row);
-
-        (cat.children || []).forEach(child => renderBreakdown(child, depth + 1));
-      };
-
-      summary.porCategoria.forEach(cat => renderBreakdown(cat, 0));
-    }
-
-    content.appendChild(catSection);
-
-    if (summary.fijos > 0 || summary.variables > 0) {
-      const fvCard = create('div', { className: 'chart-container' });
-      fvCard.dataset.analyticsGroup = 'categorias';
-      fvCard.dataset.favoriteType = 'expense-split';
-      fvCard.dataset.favoriteKey = 'fixed-variable';
-      fvCard.dataset.favoriteLabel = 'Fijo vs Variable';
-      fvCard.appendChild(create('div', { className: 'chart-title', textContent: 'Fijo vs Variable' }));
-
-      const fvWrapper = create('div', { style: { display: 'flex', justifyContent: 'center' } });
-      const fvCanvas = create('canvas', { className: 'chart-canvas', role: 'img', 'aria-label': 'Gráfico de gastos fijos y variables' });
-      fvWrapper.appendChild(fvCanvas);
-      fvCard.appendChild(fvWrapper);
-
-      const fvTotal = summary.fijos + summary.variables;
-      const fijoPct = fvTotal > 0 ? ((summary.fijos / fvTotal) * 100).toFixed(1) : '0.0';
-      const varPct = fvTotal > 0 ? ((summary.variables / fvTotal) * 100).toFixed(1) : '0.0';
-
-      const fvLegend = create('div', { className: 'fv-legend' });
-      if (summary.fijos > 0) {
-        const fijoItem = create('div', { className: 'fv-legend-item' });
-        fijoItem.appendChild(create('div', { className: 'category-badge', innerHTML: `<span class="category-dot" style="background:#FF6B6B"></span>Fijo: ${formatearEuro(summary.fijos)}` }));
-        fijoItem.appendChild(create('div', { className: 'fv-legend-pct', textContent: `${fijoPct}%` }));
-        fvLegend.appendChild(fijoItem);
-      }
-      if (summary.variables > 0) {
-        const varItem = create('div', { className: 'fv-legend-item' });
-        varItem.appendChild(create('div', { className: 'category-badge', innerHTML: `<span class="category-dot" style="background:#4ECDC4"></span>Variable: ${formatearEuro(summary.variables)}` }));
-        varItem.appendChild(create('div', { className: 'fv-legend-pct', textContent: `${varPct}%` }));
-        fvLegend.appendChild(varItem);
-      }
-      fvCard.appendChild(fvLegend);
-      content.appendChild(fvCard);
-
-      const fvSegments = [];
-      if (summary.fijos > 0) fvSegments.push({ value: summary.fijos, color: '#FF6B6B', label: 'Fijo' });
-      if (summary.variables > 0) fvSegments.push({ value: summary.variables, color: '#4ECDC4', label: 'Variable' });
-      requestAnimationFrame(() => {
-        Charts.drawDonut(fvCanvas, fvSegments, 200);
-      });
-    }
-
-    if (summary.ingresos > 0 && !summary.normalizedIncome) {
-      const incomeCard = create('div', { className: 'chart-container' });
-      incomeCard.dataset.analyticsGroup = 'categorias';
-      incomeCard.dataset.favoriteType = 'income-split';
-      incomeCard.dataset.favoriteKey = 'income-ab';
-      incomeCard.dataset.favoriteLabel = 'Ingresos A vs B';
-      incomeCard.appendChild(create('div', { className: 'chart-title', textContent: 'Ingresos A vs B' }));
-      const wrapper = create('div', { style: { display: 'flex', justifyContent: 'center' } });
-      const canvas = create('canvas', { className: 'chart-canvas', role: 'img', 'aria-label': 'Gráfico de ingresos A y B' });
-      wrapper.appendChild(canvas);
-      incomeCard.appendChild(wrapper);
-      const legend = create('div', { className: 'fv-legend' });
-      [['A', summary.ingresosA, summary.porcentajeA, '#4ECDC4'], ['B', summary.ingresosB, summary.porcentajeB, '#FF6B6B']].forEach(([label, value, pct, color]) => {
-        legend.appendChild(create('div', { className: 'fv-legend-item', innerHTML: `<div class="category-badge"><span class="category-dot" style="background:${color}"></span>${label}: ${formatearEuro(value)}</div><div class="fv-legend-pct">${pct}%</div>` }));
-      });
-      incomeCard.appendChild(legend);
-      content.appendChild(incomeCard);
-      requestAnimationFrame(() => Charts.drawDonut(canvas, [
-        { value: summary.ingresosA, color: '#4ECDC4', label: 'A' },
-        { value: summary.ingresosB, color: '#FF6B6B', label: 'B' }
-      ], 200));
-    } else if (summary.normalizedIncome) {
-      content.appendChild(create('p', { className: 'account-status-note', textContent: 'La clasificación A/B corresponde a los ingresos originales; las normalizaciones se muestran por moneda.' }));
-    }
-
-    const ivaBadge = this.createIvaBadge(summary);
-    ivaBadge.dataset.analyticsGroup = 'categorias';
-    ivaBadge.dataset.favoriteType = 'iva-summary';
-    ivaBadge.dataset.favoriteKey = 'iva-summary';
-    ivaBadge.dataset.favoriteLabel = 'IVA acumulado';
-    content.appendChild(ivaBadge);
+  money(value, currency) {
+    return HomePage.money(value, currency);
   },
 
-  renderGoalProgress(goal, summary) {
-    if (goal.tipo === 'gasto_categoria') {
-      return this.renderSpendingLimitGoal(goal, summary);
+  renderContent(content, summary, burnRate, categories, transactions = null) {
+    const currency = summary.activeCurrency || localStorage.getItem('pate_app_currency') || 'EUR';
+    const page = create('div', { className: 'page page-summary' });
+    const head = create('header', { className: 'page-head' });
+    head.appendChild(createMonthSelector(this.currentMonth, month => Router.navigate(`/summary?month=${month}`), { allowFuture: true, titleTag: 'h1' }));
+    head.appendChild(create('p', { className: 'page-sub', textContent: 'Resultado del mes, distribución por categoría y ritmo de gasto.' }));
+    page.appendChild(head);
+
+    page.appendChild(this.renderResult(summary, currency));
+
+    const hasSpend = summary.porCategoria.some(cat => cat.neto > 0);
+    if (hasSpend) page.appendChild(this.renderBreakdown(summary, categories, currency));
+
+    if (burnRate?.currentMonth?.length) page.appendChild(this.renderBurnRate(burnRate, currency));
+
+    // Tapping a day opens Inicio with the ledger filtered to that day.
+    if (transactions) {
+      const month = this.currentMonth;
+      page.appendChild(HomePage.renderCalendar(transactions, currency, {
+        month,
+        onDay: date => Router.navigate(`/home?month=${month}&day=${date}`)
+      }));
     }
-    if (goal.tipo === 'gasto_general') {
-      return this.renderGeneralSpendingGoal(goal, summary);
-    }
-    return this.renderSavingsGoal(goal, summary);
+
+    const pair = create('div', { className: 'split-pair' });
+    [this.renderFixedVariable(summary, currency), this.renderIncomeSplit(summary, currency)].filter(Boolean).forEach(panel => pair.appendChild(panel));
+    if (pair.childElementCount) page.appendChild(pair);
+
+    const goals = HomePage.renderGoalsGlance(summary);
+    if (goals) page.appendChild(goals);
+
+    if (summary.currencyTotals?.length) page.appendChild(this.renderCurrencyTotals(summary));
+
+    Motion.swap(content, page);
   },
 
-  renderSavingsGoal(goal, summary) {
-    const card = create('div', { className: 'goal-progress-card' });
-    const header = create('div', { className: 'goal-progress-header' });
-    header.appendChild(create('span', { className: 'goal-progress-label', textContent: 'Meta de ahorro' }));
-
-    let goalAmount = 0;
-    if (goal.modo === 'monto_fijo') {
-      goalAmount = goal.montoFijo;
-    } else if (goal.modo === 'porcentaje_salario') {
-      goalAmount = (goal.salarioEstimado * goal.porcentaje) / 100;
-    } else if (goal.modo === 'porcentaje_ingresos_dinamico') {
-      goalAmount = (summary.ingresos * goal.porcentaje) / 100;
-    }
-
-    const currentSavings = summary.ahorro;
-    const percentage = goalAmount > 0 ? Math.min(Math.round((currentSavings / goalAmount) * 100), 100) : 0;
-    const isComplete = currentSavings >= goalAmount;
-
-    header.appendChild(create('span', {
-      className: `goal-progress-pct ${isComplete ? 'complete' : ''}`,
-      textContent: `${percentage}%`
-    }));
-    card.appendChild(header);
-
-    const track = create('div', { className: 'goal-progress-track' });
-    const fill = create('div', {
-      className: `goal-progress-fill ${isComplete ? 'complete' : ''}`,
-      style: { width: `${Math.min(percentage, 100)}%` }
-    });
-    track.appendChild(fill);
-    card.appendChild(track);
-
-    const details = create('div', { className: 'goal-progress-details' });
-    details.appendChild(create('span', {
-      className: isComplete ? 'text-success' : 'text-muted',
-      textContent: isComplete ? '¡Meta alcanzada!' : `Objetivo: ${formatearEuro(goalAmount)}`
-    }));
-    card.appendChild(details);
-
-    return card;
+  renderFixedVariable(summary, currency) {
+    if (!(summary.fijos > 0 || summary.variables > 0)) return null;
+    return this.splitPanel('Fijo vs Variable', 'Gastos que se repiten frente a los del día a día.', [
+      { label: 'Fijo', value: summary.fijos, color: '#FF6B6B' },
+      { label: 'Variable', value: summary.variables, color: '#8A90C9' }
+    ], currency);
   },
 
-  renderSpendingLimitGoal(goal, summary) {
-    const card = create('div', { className: 'goal-progress-card' });
-    const header = create('div', { className: 'goal-progress-header' });
-
-    const catLabel = (goal.categoryName || 'Categoría').replace(/^\s*[└─]\s*/, '');
-    header.appendChild(create('span', { className: 'goal-progress-label', textContent: `Meta: Límite de gastos por categoría: ${catLabel}` }));
-
-    let goalAmount = 0;
-    if (goal.modo === 'monto_fijo') {
-      goalAmount = goal.montoFijo;
-    } else if (goal.modo === 'porcentaje_salario') {
-      goalAmount = (goal.salarioEstimado * goal.porcentaje) / 100;
-    } else if (goal.modo === 'porcentaje_ingresos_dinamico') {
-      goalAmount = (summary.ingresos * goal.porcentaje) / 100;
+  renderIncomeSplit(summary, currency) {
+    if (summary.normalizedIncome) {
+      const note = create('section', { className: 'panel' });
+      note.appendChild(create('h2', { className: 'section-title', textContent: 'Ingresos A vs B' }));
+      note.appendChild(create('p', { className: 'panel-text', textContent: 'La clasificación A y B corresponde a los ingresos originales; las normalizaciones se muestran por moneda.' }));
+      return note;
     }
-
-    let categorySpend = 0;
-    if (summary.porCategoria) {
-      let found = false;
-      for (const parent of summary.porCategoria) {
-        if (parent.categoryId === goal.categoryId) {
-          categorySpend = parent.neto;
-          found = true;
-          break;
-        }
-        for (const child of (parent.children || [])) {
-          if (child.categoryId === goal.categoryId) {
-            categorySpend = child.neto;
-            found = true;
-            break;
-          }
-        }
-        if (found) break;
-      }
-    }
-
-    const percentage = goalAmount > 0 ? Math.round((categorySpend / goalAmount) * 100) : 0;
-    const isOverLimit = percentage > 100;
-
-    header.appendChild(create('span', {
-      className: `goal-progress-pct ${isOverLimit ? 'over-limit' : ''}`,
-      textContent: `${percentage}%`
-    }));
-    card.appendChild(header);
-
-    const track = create('div', { className: 'goal-progress-track' });
-    const fill = create('div', {
-      className: `goal-progress-fill ${isOverLimit ? 'over-limit' : ''}`,
-      style: { width: `${Math.min(percentage, 100)}%` }
-    });
-    track.appendChild(fill);
-    card.appendChild(track);
-
-    const details = create('div', { className: 'goal-progress-details' });
-    if (!isOverLimit) {
-      details.appendChild(create('span', {
-        className: 'text-muted',
-        textContent: `${percentage}% consumido (${formatearEuro(categorySpend)} de ${formatearEuro(goalAmount)})`
-      }));
-    } else {
-      const exceso = categorySpend - goalAmount;
-      const excesoPct = percentage - 100;
-
-      const infoBlock = create('div', { className: 'goal-progress-exceeded' });
-      infoBlock.appendChild(create('div', {
-        className: 'goal-exceeded-line',
-        innerHTML: `<span class="text-muted">Límite establecido:</span> <strong>${formatearEuro(goalAmount)}</strong>`
-      }));
-      infoBlock.appendChild(create('div', {
-        className: 'goal-exceeded-line',
-        innerHTML: `<span class="text-muted">Gasto actual:</span> <strong>${formatearEuro(categorySpend)}</strong>`
-      }));
-      infoBlock.appendChild(create('div', {
-        className: 'goal-exceeded-line goal-exceeded-over',
-        innerHTML: `<span>Excedente:</span> <strong>${formatearEuro(exceso)} (+${excesoPct}%)</strong>`
-      }));
-      details.appendChild(infoBlock);
-    }
-    card.appendChild(details);
-
-    return card;
+    if (!(summary.ingresos > 0)) return null;
+    const panel = this.splitPanel('Ingresos A vs B', 'Cómo se reparte lo que entró según su clasificación.', [
+      { label: 'A', value: summary.ingresosA, color: '#4ECDC4' },
+      { label: 'B', value: summary.ingresosB, color: '#A7E9E4' }
+    ], currency);
+    panel.appendChild(create('p', { className: 'panel-foot', textContent: `IVA acumulado del mes: ${this.money(summary.ivaAcumulado ?? 0, currency)}` }));
+    return panel;
   },
 
-  renderGeneralSpendingGoal(goal, summary) {
-    const card = create('div', { className: 'goal-progress-card' });
-    const header = create('div', { className: 'goal-progress-header' });
-    header.appendChild(create('span', { className: 'goal-progress-label', textContent: 'Meta: Límite de gasto general' }));
-
-    let goalAmount = 0;
-    if (goal.modo === 'monto_fijo') {
-      goalAmount = goal.montoFijo;
-    } else if (goal.modo === 'porcentaje_salario') {
-      goalAmount = (goal.salarioEstimado * goal.porcentaje) / 100;
-    } else if (goal.modo === 'porcentaje_ingresos_dinamico') {
-      goalAmount = (summary.ingresos * goal.porcentaje) / 100;
-    }
-
-    const currentSpend = summary.gastosNetos;
-    const percentage = goalAmount > 0 ? Math.round((currentSpend / goalAmount) * 100) : 0;
-    const isOverLimit = percentage >= 100;
-
-    let zoneClass = 'zone-green';
-    if (percentage >= 100) zoneClass = 'zone-red';
-    else if (percentage >= 76) zoneClass = 'zone-orange';
-    else if (percentage >= 50) zoneClass = 'zone-yellow';
-
-    header.appendChild(create('span', {
-      className: `goal-progress-pct ${isOverLimit ? 'over-limit' : ''}`,
-      textContent: `${percentage}%`
-    }));
-    card.appendChild(header);
-
-    const track = create('div', { className: 'goal-progress-track' });
-    const fill = create('div', {
-      className: `goal-progress-fill ${zoneClass}`,
-      style: { width: `${Math.min(percentage, 100)}%` }
-    });
-    track.appendChild(fill);
-    card.appendChild(track);
-
-    const details = create('div', { className: 'goal-progress-details' });
-    if (!isOverLimit) {
-      details.appendChild(create('span', {
-        className: 'text-muted',
-        textContent: `${percentage}% consumido (${formatearEuro(currentSpend)} de ${formatearEuro(goalAmount)})`
-      }));
-    } else {
-      const exceso = currentSpend - goalAmount;
-      const excesoPct = percentage - 100;
-
-      const infoBlock = create('div', { className: 'goal-progress-exceeded' });
-      infoBlock.appendChild(create('div', {
-        className: 'goal-exceeded-line',
-        innerHTML: `<span class="text-muted">Límite establecido:</span> <strong>${formatearEuro(goalAmount)}</strong>`
-      }));
-      infoBlock.appendChild(create('div', {
-        className: 'goal-exceeded-line',
-        innerHTML: `<span class="text-muted">Gasto actual:</span> <strong>${formatearEuro(currentSpend)}</strong>`
-      }));
-      infoBlock.appendChild(create('div', {
-        className: 'goal-exceeded-line goal-exceeded-over',
-        innerHTML: `<span>Excedente:</span> <strong>${formatearEuro(exceso)} (+${excesoPct}%)</strong>`
-      }));
-      details.appendChild(infoBlock);
-    }
-    card.appendChild(details);
-
-    return card;
+  // Savings read green above zero, neutral at zero and red below.
+  savingKind(value) {
+    return value < 0 ? 'negative' : value > 0 ? 'saving' : 'zero';
   },
 
-  renderBurnRate(burnRate) {
-    const card = create('div', { className: 'chart-container' });
-
-    const header = create('div', { className: 'chart-title' });
-    header.textContent = 'Ritmo de gasto';
-    card.appendChild(header);
-
-    const indicator = create('div', { className: `burn-indicator burn-indicator-${burnRate.indicator.direction}` });
-    indicator.appendChild(create('span', { className: 'burn-indicator-text', textContent: burnRate.indicator.text }));
-    card.appendChild(indicator);
-
-    const legend = create('div', { className: 'burn-legend' });
-    legend.appendChild(create('span', { className: 'burn-legend-item', innerHTML: '<span class="burn-legend-dot burn-legend-dot-current"></span>Este mes' }));
-    if (burnRate.historical && burnRate.historical.length > 0) {
-      legend.appendChild(create('span', { className: 'burn-legend-item', innerHTML: '<span class="burn-legend-dot burn-legend-dot-historical"></span>Promedio' }));
-    }
-    card.appendChild(legend);
-
-    const wrapper = create('div', { style: { display: 'flex', justifyContent: 'center' } });
-    const canvas = create('canvas', { className: 'chart-canvas', role: 'img', 'aria-label': 'Gráfico del ritmo de gasto del mes y su promedio' });
-    wrapper.appendChild(canvas);
-    card.appendChild(wrapper);
-
-    requestAnimationFrame(() => {
-      this.drawBurnRateChart(canvas, burnRate);
-    });
-
-    return card;
-  },
-
-  drawBurnRateChart(canvas, burnRate) {
-    canvas.__chartRender = target => this.drawBurnRateChart(target, burnRate);
-    canvas.__chartDraw = () => this.drawBurnRateChart(canvas, burnRate);
-    const ctx = canvas.getContext('2d');
-    const dpr = window.devicePixelRatio || 1;
-    const compact = Boolean(canvas.closest('.desktop-favorite-replica'));
-    const w = canvas.parentElement.clientWidth - (compact ? 16 : 48);
-    const h = compact ? 46 : 200;
-    if (w <= 0) return;
-
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
-    canvas.style.width = w + 'px';
-    canvas.style.height = h + 'px';
-    ctx.scale(dpr, dpr);
-
-    const padding = compact
-      ? { top: 3, right: 4, bottom: 12, left: 30 }
-      : { top: 10, right: 10, bottom: 30, left: 60 };
-    const chartW = w - padding.left - padding.right;
-    const chartH = h - padding.top - padding.bottom;
-
-    const maxDay = Math.max(
-      burnRate.currentMonth.length > 0 ? burnRate.currentMonth[burnRate.currentMonth.length - 1].day : 0,
-      burnRate.historical && burnRate.historical.length > 0 ? burnRate.historical[burnRate.historical.length - 1].day : 0,
-      1
-    );
-
-    const allCumulative = [
-      ...burnRate.currentMonth.map(d => d.cumulative),
-      ...(burnRate.historical || []).map(d => d.cumulative)
+  renderResult(summary, currency) {
+    const panel = create('section', { className: 'result-strip', 'aria-label': 'Resultado del mes' });
+    const figures = [
+      ['Ingresos', summary.ingresos, 'income'],
+      ['Gastos netos', summary.gastosNetos, 'expense'],
+      ['Ahorro', summary.ahorro, this.savingKind(summary.ahorro)]
     ];
-    const maxVal = Math.max(...allCumulative, 1);
-
-    ctx.strokeStyle = '#2a2a4a';
-    ctx.lineWidth = 1;
-    const gridSteps = compact ? 2 : 4;
-    for (let i = 0; i <= gridSteps; i++) {
-      const y = padding.top + (chartH / gridSteps) * i;
-      ctx.beginPath();
-      ctx.moveTo(padding.left, y);
-      ctx.lineTo(w - padding.right, y);
-      ctx.stroke();
-
-      const val = maxVal - (maxVal / gridSteps) * i;
-      ctx.fillStyle = '#6c6c7c';
-      ctx.font = '10px -apple-system, sans-serif';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      ctx.font = compact ? '8px -apple-system, sans-serif' : '10px -apple-system, sans-serif';
-      ctx.fillText(formatearEuro(val), padding.left - (compact ? 5 : 8), y);
+    figures.forEach(([label, value, kind]) => {
+      // Ahorro is the outcome: on narrow layouts it takes the full row under the other two.
+      const figure = create('div', { className: `result-figure is-${kind}${label === 'Ahorro' ? ' is-total' : ''}` });
+      figure.appendChild(create('span', { className: 'result-label', textContent: label }));
+      figure.appendChild(create('span', {
+        className: 'result-value',
+        textContent: Viz.isPrivate() ? '••••••' : `${kind === 'negative' ? '−' : ''}${this.money(Math.abs(value), currency)}`
+      }));
+      panel.appendChild(figure);
+    });
+    const rate = summary.ingresos > 0 ? summary.ahorro / summary.ingresos : null;
+    const meter = create('div', { className: 'result-meter' });
+    const bar = create('div', { className: 'result-bar', 'aria-hidden': 'true' });
+    if (summary.ingresos > 0) {
+      const spentShare = Math.min(100, (summary.gastosNetos / summary.ingresos) * 100);
+      bar.appendChild(create('i', { className: 'is-spent', style: { width: `${spentShare}%` } }));
+      bar.appendChild(create('i', { className: 'is-kept', style: { width: `${Math.max(0, 100 - spentShare)}%` } }));
     }
+    meter.appendChild(bar);
+    meter.appendChild(create('p', {
+      className: 'result-caption',
+      textContent: rate === null
+        ? 'Sin ingresos registrados en este mes.'
+        : rate >= 0
+          ? `Gastaste el ${Math.round((summary.gastosNetos / summary.ingresos) * 100)} % de lo que entró y ahorraste el ${Math.round(rate * 100)} %.`
+          : `Los gastos superaron a los ingresos en un ${Math.round((-summary.ahorro / summary.ingresos) * 100)} %.`
+    }));
+    panel.appendChild(meter);
+    return panel;
+  },
 
-    const drawLine = (data, color) => {
-      if (!data || data.length === 0) return;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      data.forEach((d, i) => {
-        const x = padding.left + ((d.day - 1) / (maxDay - 1 || 1)) * chartW;
-        const y = padding.top + chartH - (d.cumulative / maxVal) * chartH;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
+  renderBreakdown(summary, categories, currency) {
+    const catMap = Object.fromEntries(categories.map(category => [category.id, category]));
+    const panel = create('section', { className: 'panel breakdown', 'aria-labelledby': 'breakdown-title' });
+    const head = create('div', { className: 'section-head' });
+    head.appendChild(create('h2', { id: 'breakdown-title', className: 'section-title', textContent: 'Distribución por categoría' }));
+    panel.appendChild(head);
+    const layout = create('div', { className: 'breakdown-layout' });
+    const parents = summary.porCategoria.filter(cat => !cat.parentId && cat.neto > 0).sort((a, b) => b.neto - a.neto);
+    const chart = create('div', { className: 'breakdown-chart' });
+    layout.appendChild(chart);
+    Viz.donut(chart, parents.map(cat => ({ label: cat.nombre, value: cat.neto, color: cat.color || '#6A6E8C' })), {
+      currency, centerLabel: 'Gastos netos', size: 216, key: 'summary-breakdown'
+    });
 
-      data.forEach(d => {
-        const x = padding.left + ((d.day - 1) / (maxDay - 1 || 1)) * chartW;
-        const y = padding.top + chartH - (d.cumulative / maxVal) * chartH;
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.arc(x, y, compact ? 2 : 3, 0, Math.PI * 2);
-        ctx.fill();
-      });
+    const list = create('div', { className: 'breakdown-list' });
+    const total = summary.gastosNetos || parents.reduce((sum, cat) => sum + cat.neto, 0);
+    const max = Math.max(...parents.map(cat => cat.neto), 1);
+    const row = (cat, isChild = false) => {
+      const element = create('div', { className: `bk-row${isChild ? ' is-child' : ''}` });
+      const category = catMap[cat.categoryId];
+      const parent = category?.parentId ? catMap[category.parentId] : null;
+      // Subcategory rows sit indented under their parent, without repeating its icon.
+      if (!isChild) {
+        const badge = create('span', { className: 'tx-icon tx-icon-sm', 'aria-hidden': 'true', innerHTML: icon(categoryIconName(category || { nombre: cat.nombre }, parent), 16) });
+        badge.style.setProperty('--tone', cat.color || '#6A6E8C');
+        element.appendChild(badge);
+      }
+      element.appendChild(create('span', { className: 'bk-name', textContent: cat.nombre }));
+      element.appendChild(create('span', { className: 'bk-amount', textContent: this.money(cat.neto, currency) }));
+      element.appendChild(create('span', { className: 'bk-pct', textContent: Viz.percent(Math.max(0, cat.neto), total) }));
+      const bar = create('span', { className: 'bk-bar', 'aria-hidden': 'true' });
+      const fill = create('i', { style: { width: `${Math.max(0, (cat.neto / max) * 100)}%` } });
+      fill.style.background = cat.color || '#6A6E8C';
+      bar.appendChild(fill);
+      element.appendChild(bar);
+      return element;
     };
-
-    let averageByDay = [];
-    if (burnRate.historical && burnRate.historical.length > 0) {
-      const grouped = {};
-      burnRate.historical.forEach(d => {
-        if (!grouped[d.day]) grouped[d.day] = [];
-        grouped[d.day].push(d.cumulative);
-      });
-      const avgData = Object.entries(grouped).map(([day, vals]) => ({
-        day: parseInt(day),
-        cumulative: vals.reduce((a, b) => a + b, 0) / vals.length
-      })).sort((a, b) => a.day - b.day);
-      drawLine(avgData, '#6c6c7c');
-      averageByDay = avgData;
-    }
-
-    drawLine(burnRate.currentMonth, '#4ECDC4');
-
-    const today = burnRate.currentDay;
-    const todayX = padding.left + ((today - 1) / (maxDay - 1 || 1)) * chartW;
-    ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = '#FF6B6B';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(todayX, padding.top);
-    ctx.lineTo(todayX, padding.top + chartH);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.fillStyle = '#FF6B6B';
-    ctx.font = '9px -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('Hoy', todayX, padding.top + chartH + (compact ? 7 : 12));
-
-    const series = [
-      ...averageByDay.map(point => ({ ...point, label: 'Promedio' })),
-      ...burnRate.currentMonth.map(point => ({ ...point, label: 'Este mes' }))
-    ];
-    const pointAt = point => ({
-      x: padding.left + ((point.day - 1) / (maxDay - 1 || 1)) * chartW,
-      y: padding.top + chartH - (point.cumulative / maxVal) * chartH,
-      text: `${point.label} · Día ${point.day}: ${formatearEuro(point.cumulative)}`
+    parents.forEach(cat => {
+      const children = (cat.children || []).filter(child => child.neto !== 0);
+      if (children.length > 1 || (children.length === 1 && children[0].categoryId !== cat.categoryId && children[0].nombre !== cat.nombre)) {
+        const details = create('details', { className: 'bk-group' });
+        const summaryRow = create('summary');
+        summaryRow.appendChild(row(cat));
+        summaryRow.querySelector('.bk-row').appendChild(create('span', { className: 'bk-toggle', 'aria-hidden': 'true', innerHTML: icon('chevronDown', 16) }));
+        details.appendChild(summaryRow);
+        children.sort((a, b) => b.neto - a.neto).forEach(child => details.appendChild(row(child, true)));
+        list.appendChild(details);
+      } else {
+        list.appendChild(row(cat));
+      }
     });
-    const accessiblePoints = series.map(pointAt);
-    Charts.bindTooltip(canvas, (x, y) => {
-      let nearest = null;
-      let distance = Infinity;
-      series.forEach(point => {
-        const candidate = pointAt(point);
-        const candidateDistance = Math.hypot(candidate.x - x, candidate.y - y);
-        if (candidateDistance < distance) {
-          distance = candidateDistance;
-          nearest = candidate;
-        }
+    layout.appendChild(list);
+    panel.appendChild(layout);
+    return panel;
+  },
+
+  renderBurnRate(burnRate, currency, month = this.currentMonth) {
+    const panel = create('section', { className: 'panel', 'aria-labelledby': 'burn-title' });
+    const head = create('div', { className: 'section-head' });
+    head.appendChild(create('h2', { id: 'burn-title', className: 'section-title', textContent: 'Ritmo de gasto' }));
+    if (burnRate.indicator?.text) {
+      head.appendChild(create('span', { className: `pill-note is-${burnRate.indicator.direction || 'neutral'}`, textContent: burnRate.indicator.text }));
+    }
+    panel.appendChild(head);
+    const grouped = {};
+    (burnRate.historical || []).forEach(point => {
+      (grouped[point.day] = grouped[point.day] || []).push(point.cumulative);
+    });
+    const average = Object.entries(grouped).map(([day, values]) => ({ day: Number(day), value: values.reduce((a, b) => a + b, 0) / values.length })).sort((a, b) => a.day - b.day);
+    const maxDay = Math.max(burnRate.currentMonth[burnRate.currentMonth.length - 1]?.day || 0, average[average.length - 1]?.day || 0, 1);
+    const labels = Array.from({ length: maxDay }, (_, i) => String(i + 1));
+    const current = burnRate.currentMonth.map(point => point.cumulative);
+    const series = [];
+    if (average.length) series.push({ label: 'Mes anterior', color: '#8A90C9', data: labels.map((_, i) => average.find(point => point.day === i + 1)?.value ?? null).filter(value => value !== null), dashed: true, dots: false });
+    series.push({ label: 'Este mes', color: '#4ECDC4', data: current, area: true });
+    const chart = create('div', { className: 'chart-box' });
+    panel.appendChild(chart);
+    panel.appendChild(Viz.legend(series.map(item => ({ label: item.label, color: item.color }))));
+    const isCurrent = month === getCurrentMonth();
+    Viz.lineChart(chart, {
+      key: 'summary-burn',
+      labels,
+      series,
+      height: 230,
+      format: value => Viz.moneyCompact(value, currency),
+      tipLabel: i => `Día ${i + 1}`,
+      marker: isCurrent && burnRate.currentDay ? { index: Math.min(maxDay, burnRate.currentDay) - 1, label: 'Hoy' } : null,
+      ariaLabel: 'Gasto acumulado por día de este mes comparado con el mes anterior'
+    });
+    return panel;
+  },
+
+  splitPanel(title, description, parts, currency) {
+    const panel = create('section', { className: 'panel split' });
+    panel.appendChild(create('h2', { className: 'section-title', textContent: title }));
+    panel.appendChild(create('p', { className: 'panel-text', textContent: description }));
+    const total = parts.reduce((sum, part) => sum + Math.max(0, part.value), 0);
+    const bar = create('div', { className: 'split-bar', 'aria-hidden': 'true' });
+    parts.forEach(part => {
+      if (part.value <= 0) return;
+      const segment = create('i', { style: { width: `${(part.value / total) * 100}%` } });
+      segment.style.background = part.color;
+      bar.appendChild(segment);
+    });
+    panel.appendChild(bar);
+    const list = create('dl', { className: 'split-legend' });
+    parts.forEach(part => {
+      const row = create('div');
+      const term = create('dt');
+      term.appendChild(create('i', { style: { background: part.color } }));
+      term.appendChild(document.createTextNode(part.label));
+      row.appendChild(term);
+      const value = create('dd');
+      value.appendChild(create('span', { className: 'split-amount', textContent: this.money(part.value, currency) }));
+      value.appendChild(create('span', { className: 'split-pct', textContent: Viz.percent(Math.max(0, part.value), total) }));
+      row.appendChild(value);
+      list.appendChild(row);
+    });
+    panel.appendChild(list);
+    return panel;
+  },
+
+  renderCurrencyTotals(summary) {
+    const panel = create('section', { className: 'panel currency-totals', 'aria-labelledby': 'currency-title' });
+    const head = create('div', { className: 'section-head' });
+    head.appendChild(create('h2', { id: 'currency-title', className: 'section-title', textContent: 'Totales por moneda' }));
+    panel.appendChild(head);
+    summary.currencyTotals.forEach(total => {
+      const row = create('div', { className: 'currency-row' });
+      row.appendChild(create('strong', { className: 'currency-code', textContent: total.currency }));
+      const list = create('dl', { className: 'currency-grid' });
+      [
+        ['Original', total.originalIncome],
+        ['Normalización', total.normalizedIncome],
+        ['Representado', total.income],
+        ['Gastos', total.expenses],
+        ['Ahorro', total.savings]
+      ].forEach(([label, amount]) => {
+        const item = create('div');
+        item.appendChild(create('dt', { textContent: label }));
+        item.appendChild(create('dd', { className: label === 'Ahorro' ? `is-${this.savingKind(amount)}` : '', textContent: Viz.isPrivate() ? '••••••' : formatearMoneda(amount, total.currency) }));
+        list.appendChild(item);
       });
-      return distance <= 12 ? nearest : null;
-    }, accessiblePoints);
-  },
-
-  createStat(label, value, color) {
-    const card = create('div', { className: 'stat-card' });
-    card.appendChild(create('div', { className: 'stat-label', textContent: label }));
-    const val = create('div', { className: 'stat-value', textContent: value });
-    val.style.color = color;
-    card.appendChild(val);
-    return card;
-  },
-
-  createIvaBadge(summary) {
-    const badge = create('div', { className: 'category-badge' });
-    badge.style.justifyContent = 'center';
-    badge.style.marginTop = '12px';
-    badge.innerHTML = `<span class="category-dot" style="background:#FFE66D"></span>IVA acumulado: ${formatearEuro(summary.ivaAcumulado ?? 0)}`;
-    return badge;
+      row.appendChild(list);
+      panel.appendChild(row);
+    });
+    return panel;
   }
 };

@@ -7,6 +7,10 @@ const Router = {
   },
 
   navigate(path) {
+    if (this.ready && window.location.hash === `#${path}`) {
+      this.handleRoute();
+      return;
+    }
     window.location.hash = path;
   },
 
@@ -28,36 +32,31 @@ const Router = {
       return;
     }
 
-    if (path !== '/home' && HomePage.chartResizeObserver) {
-      HomePage.chartResizeObserver.disconnect();
-      HomePage.chartResizeObserver = null;
-    }
-
-    if (path !== '/home' && HomePage.statFitObserver) {
-      HomePage.statFitObserver.disconnect();
-      HomePage.statFitObserver = null;
-    }
-
-    if (!App.user) document.body.classList.remove('desktop-mode');
-    document.body.classList.toggle('desktop-home', path === '/home' && App.isDesktop());
+    const changedPage = this.currentRoute !== path;
+    Motion.enterScope(path);
+    if (typeof Menu !== 'undefined') Menu.close(false);
+    if (typeof MonthPicker !== 'undefined') MonthPicker.close(false);
+    document.querySelectorAll('.sheet-overlay').forEach(sheet => sheet.remove());
+    document.body.dataset.route = path.slice(1);
+    Viz.hideTip();
+    this.updateNavbar(path);
 
     try {
       await handler(params);
       this.currentRoute = path;
-      this.updateNavbar(path);
+      if (changedPage) window.scrollTo(0, 0);
     } catch (err) {
       console.error('[Router]', err);
     }
   },
 
   updateNavbar(path) {
-    $$('.navbar-item').forEach(item => {
-      item.classList.toggle('active', item.dataset.route === path);
-    });
+    Nav.setActive(path);
     App?.refreshAlertIndicator?.();
   },
 
   init() {
+    this.ready = true;
     window.addEventListener('hashchange', () => this.handleRoute());
     this.handleRoute();
   }

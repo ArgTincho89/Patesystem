@@ -11,7 +11,7 @@ When('abro la página de estadísticas', async function (this: PateSystemWorld) 
 
 Then('veo los botones de período', async function (this: PateSystemWorld) {
   const statisticsPage = new StatisticsPage(this.page!);
-  await expect(this.page!.locator('.period-selector')).toBeVisible();
+  await statisticsPage.expectPeriodSelector();
 });
 
 When('selecciono el período {string}', async function (this: PateSystemWorld, label: string) {
@@ -21,13 +21,12 @@ When('selecciono el período {string}', async function (this: PateSystemWorld, l
 });
 
 Then('el botón {string} está activo', async function (this: PateSystemWorld, label: string) {
-  const button = this.page!.locator('.period-btn').filter({ hasText: label });
-  await expect(button).toHaveClass(/active/);
+  await new StatisticsPage(this.page!).expectPeriodActive(label);
 });
 
-Then('se renderiza al menos un canvas', async function (this: PateSystemWorld) {
+Then('se renderiza al menos un gráfico', async function (this: PateSystemWorld) {
   const statisticsPage = new StatisticsPage(this.page!);
-  await statisticsPage.expectCanvasPresent();
+  await statisticsPage.expectChartRendered();
 });
 
 When('selecciono el filtro de categoría {string}', async function (this: PateSystemWorld, categoryName: string) {
@@ -36,8 +35,7 @@ When('selecciono el filtro de categoría {string}', async function (this: PateSy
 });
 
 Then('el botón de filtro {string} está activo', async function (this: PateSystemWorld, categoryName: string) {
-  const button = this.page!.locator('.trend-filter-btn').filter({ hasText: categoryName });
-  await expect(button).toHaveClass(/active/);
+  await new StatisticsPage(this.page!).expectCategoryActive(categoryName);
 });
 
 Then('veo el gráfico en estadísticas {string}', async function (this: PateSystemWorld, titulo: string) {

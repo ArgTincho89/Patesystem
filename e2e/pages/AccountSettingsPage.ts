@@ -3,28 +3,48 @@ import { expect, Page } from '@playwright/test';
 export class AccountSettingsPage {
   constructor(private readonly page: Page) {}
 
+  /** Opens a route from the sidebar (Escritorio) or from the dock's "Más" sheet (Móvil). */
+  async openNavigationRoute(route: string): Promise<void> {
+    const side = this.page.locator(`.side [data-route="${route}"]`);
+    if (await side.isVisible()) {
+      await side.click();
+      return;
+    }
+    const dock = this.page.locator(`.dock [data-route="${route}"]`);
+    if (await dock.isVisible()) {
+      await dock.click();
+      return;
+    }
+    await this.page.locator('.dock-more').click();
+    await this.page.locator(`.sheet [data-route="${route}"]`).click();
+  }
+
   async openFromNavigation(section: 'Cuentas' | 'Avisos' = 'Cuentas'): Promise<void> {
-    await this.page.locator('#navbar [data-route="/settings"]').click();
+    await this.openNavigationRoute('/settings');
     await expect(this.page.locator('#page-content h1')).toHaveText('Configuración');
-    await this.page.getByRole('button', { name: section, exact: true }).click();
+    await this.page.locator('.page-settings .tabs .tab').filter({ hasText: section }).click();
+    await expect(this.page.locator('.page-settings .tabs .tab.is-active')).toContainText(section);
+  }
+
+  private accountRow(name: string) {
+    return this.page.locator('.acct-row').filter({ has: this.page.locator('.row-title', { hasText: name }) }).first();
   }
 
   async expectAccountCard(name: string, currency: string): Promise<void> {
-    const card = this.page.locator('.settings-account-list > .settings-card').filter({ hasText: name }).first();
-    await expect(card).toBeVisible();
-    await expect(card).toContainText(currency);
+    const row = this.accountRow(name);
+    await expect(row).toBeVisible();
+    await expect(row).toContainText(currency);
   }
 
   async expectHomeAccountCards(names: string[]): Promise<void> {
-    await expect(this.page.locator('#navbar [data-route="/settings"]')).toBeVisible();
     for (const name of names) {
-      const card = this.page.locator('.home-accounts .account-card').filter({ hasText: name }).first();
+      const card = this.page.locator('.wallet .wcard').filter({ has: this.page.locator('.wcard-name', { hasText: name }) }).first();
       await expect(card).toBeVisible();
     }
   }
 
   async createTransfer(fromLabel: string, toLabel: string, sent: number, received: number, date: string): Promise<void> {
-    await this.page.getByRole('button', { name: 'Nuevo movimiento entre cuentas' }).click();
+    await this.page.getByRole('button', { name: 'Nueva transferencia' }).click();
     const modal = this.page.locator('.modal-overlay');
     await expect(modal.getByRole('heading', { name: 'Transferencia o conversión' })).toBeVisible();
     await modal.locator('#transfer-from').selectOption({ label: fromLabel });
@@ -34,23 +54,16 @@ export class AccountSettingsPage {
     await modal.locator('#transfer-date').fill(date);
     await modal.getByRole('button', { name: 'Guardar movimiento' }).click();
     await expect(modal).toBeHidden();
-    await expect(this.page.locator('.settings-transfer-list')).toContainText(`${sent}`);
+    await expect(this.page.locator('.transfer-row').first()).toContainText(`${sent}`);
   }
 
   async expectTransferBalances(eurValue: string, usdValue: string): Promise<void> {
-    const eurCard = this.page.locator('.settings-account-list > .settings-card').filter({ hasText: 'Cuenta principal' }).first();
-    const usdCard = this.page.locator('.settings-account-list > .settings-card').filter({ hasText: 'USD wallet' }).first();
-    await expect(eurCard.locator('.account-card-balance')).toContainText(eurValue);
-    await expect(usdCard.locator('.account-card-balance')).toContainText(usdValue);
-  }
-
-  async hideSensitiveAmounts(): Promise<void> {
-    const button = this.page.getByRole('button', { name: 'Ocultar importes', exact: true });
-    if (await button.count()) await button.click();
+    await expect(this.accountRow('Cuenta principal').locator('.row-amount')).toContainText(eurValue);
+    await expect(this.accountRow('USD wallet').locator('.row-amount')).toContainText(usdValue);
   }
 
   async expectAccountAndAlertAmountsHidden(accountName: string): Promise<void> {
-    const alert = this.page.locator('.account-alert-row').filter({ hasText: accountName }).first();
+    const alert = this.page.locator('.alert-row').filter({ hasText: accountName }).first();
     await expect(alert).toBeVisible();
     const alertValues = alert.locator('.sensitive-value');
     await expect(alertValues.first()).toHaveText('••••••');
@@ -59,8 +72,7 @@ export class AccountSettingsPage {
   }
 
   async openAccountDetails(accountName: string): Promise<void> {
-    const card = this.page.locator('.settings-account-list > .settings-card').filter({ hasText: accountName }).first();
-    await card.getByRole('button', { name: 'Ver movimientos' }).click();
+    await this.accountRow(accountName).getByRole('button', { name: 'Movimientos', exact: true }).click();
     await expect(this.page.locator('.modal-overlay')).toBeVisible();
   }
 

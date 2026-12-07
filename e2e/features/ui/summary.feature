@@ -55,6 +55,6 @@ Característica: Resumen mensual
     Cuando registro por API un ingreso A de 1000
     Y registro por API un gasto variable de 150 en "Meta UI"
     Y abro la página de resumen
-    Entonces veo la tarjeta de progreso "Meta de ahorro"
-    Y veo la tarjeta de progreso "Meta: Límite de gastos por categoría: Meta UI"
+    Entonces veo la tarjeta de progreso "Ahorro mensual"
+    Y veo la tarjeta de progreso "Meta UI"
     Y no hay errores críticos en la consola

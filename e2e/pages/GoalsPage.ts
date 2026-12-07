@@ -3,9 +3,9 @@ import { BasePage } from './BasePage';
 
 export class GoalsPage extends BasePage {
   readonly selectors = {
-    navbar: '#navbar',
+    navbar: 'body.is-signed-in #navbar',
     createButton: 'button:has-text("Crear nueva meta")',
-    goalCard: '.goal-card',
+    goalCard: '.tank-card',
   };
 
   constructor(page: Page) {
@@ -14,7 +14,8 @@ export class GoalsPage extends BasePage {
 
   async navigate(): Promise<void> {
     await this.goto('/goals');
-    await this.page.waitForSelector(this.selectors.navbar, { state: 'visible' });
+    await this.page.waitForSelector(this.selectors.navbar, { state: 'attached' });
+    await this.page.waitForSelector('.page-goals:not(.is-loading)', { state: 'visible' });
     await this.page.waitForLoadState('networkidle');
   }
 
@@ -23,7 +24,7 @@ export class GoalsPage extends BasePage {
   }
 
   async openCreateModal(): Promise<void> {
-    await this.page.click(this.selectors.createButton);
+    await this.page.locator(this.selectors.createButton).first().click();
     await expect(this.modal).toBeVisible();
   }
 
@@ -84,17 +85,18 @@ export class GoalsPage extends BasePage {
   }
 
   async expectGoalVisible(title: string): Promise<void> {
-    await expect(this.page.locator(this.selectors.goalCard).filter({ hasText: title })).toBeVisible();
+    await expect(this.page.locator(this.selectors.goalCard).filter({ has: this.page.locator('.tank-kind', { hasText: title }) })).toBeVisible();
   }
 
   async expectGoalNotVisible(title: string): Promise<void> {
-    await expect(this.page.locator(this.selectors.goalCard).filter({ hasText: title })).toHaveCount(0);
+    await expect(this.page.locator(this.selectors.goalCard).filter({ has: this.page.locator('.tank-kind', { hasText: title }) })).toHaveCount(0);
   }
 
   async deleteGoal(title: string): Promise<void> {
-    const card = this.page.locator(this.selectors.goalCard).filter({ hasText: title });
-    this.page.once('dialog', (dialog) => dialog.accept());
+    const card = this.page.locator(this.selectors.goalCard).filter({ has: this.page.locator('.tank-kind', { hasText: title }) });
     await card.locator('button[title="Eliminar meta"]').click();
-    await this.page.waitForLoadState('networkidle');
+    await expect(this.modal).toBeVisible();
+    await this.modal.locator('button.btn-danger:has-text("Eliminar meta")').click();
+    await this.page.waitForSelector('.modal-overlay', { state: 'detached', timeout: 10000 });
   }
 }

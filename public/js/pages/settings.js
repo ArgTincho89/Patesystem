@@ -7,9 +7,9 @@ const SettingsPage = {
   async render(params = {}) {
     this.section = ['accounts', 'alerts'].includes(params.section) ? params.section : this.section;
     const content = $('#page-content');
-    $('#navbar').style.display = '';
-    content.style.paddingBottom = '';
-    content.innerHTML = '<div class="loading">Cargando configuración…</div>';
+    if (!content.querySelector('.page-settings')) {
+      content.innerHTML = '<div class="page page-settings is-loading" aria-busy="true"><div class="page-head"><div class="skeleton skeleton-title"></div></div><div class="skeleton skeleton-hero"></div></div>';
+    }
     try {
       const [setup, accounts] = await Promise.all([API.accounts.setup(), API.accounts.list()]);
       this.settings = setup.settings;
@@ -26,130 +26,148 @@ const SettingsPage = {
   },
 
   renderContent(content) {
-    const pageHeader = create('div', { className: 'settings-section-heading' });
-    pageHeader.appendChild(create('h1', { className: 'page-title', textContent: 'Configuración' }));
+    const page = create('div', { className: 'page page-settings' });
+    const head = create('header', { className: 'page-head' });
+    const titleBlock = create('div');
+    titleBlock.appendChild(create('h1', { className: 'page-title', textContent: 'Configuración' }));
+    titleBlock.appendChild(create('p', { className: 'page-sub', textContent: 'Cuentas, transferencias entre ellas y avisos de saldo.' }));
+    head.appendChild(titleBlock);
+    const hidden = Viz.isPrivate();
     const privacy = create('button', {
-      className: 'btn btn-ghost', type: 'button',
-      textContent: localStorage.getItem('pate_hide_income') === 'true' ? 'Mostrar importes' : 'Ocultar importes',
-      'aria-pressed': String(localStorage.getItem('pate_hide_income') === 'true')
+      className: 'icon-btn', type: 'button', 'aria-pressed': String(hidden),
+      'aria-label': hidden ? 'Mostrar importes' : 'Ocultar importes', title: hidden ? 'Mostrar importes' : 'Ocultar importes',
+      innerHTML: icon(hidden ? 'eyeOff' : 'eye', 20)
     });
-    on(privacy, 'click', () => {
-      const hidden = localStorage.getItem('pate_hide_income') !== 'true';
-      localStorage.setItem('pate_hide_income', String(hidden));
-      $$('[data-public-value]').forEach(element => { element.textContent = hidden ? '••••••' : element.dataset.publicValue; });
-      privacy.textContent = hidden ? 'Mostrar importes' : 'Ocultar importes';
-      privacy.setAttribute('aria-pressed', String(hidden));
-    });
-    pageHeader.appendChild(privacy);
-    content.replaceChildren(pageHeader);
-    const navigation = create('nav', { className: 'settings-nav', 'aria-label': 'Secciones de configuración' });
-    [['accounts', 'Cuentas'], ['alerts', 'Avisos']].forEach(([id, label]) => {
+    on(privacy, 'click', () => App.togglePrivacy());
+    head.appendChild(privacy);
+    page.appendChild(head);
+
+    const navigation = create('nav', { className: 'tabs', 'aria-label': 'Secciones de configuración' });
+    [['accounts', 'Cuentas', 'wallet'], ['alerts', 'Avisos', 'bell']].forEach(([id, label, iconName]) => {
       const button = create('button', {
-        className: `btn btn-ghost${this.section === id ? ' active' : ''}`,
-        type: 'button', textContent: label,
+        className: `tab${this.section === id ? ' is-active' : ''}`,
+        type: 'button', innerHTML: `${icon(iconName, 18)}<span>${label}</span>`,
         'aria-current': this.section === id ? 'page' : 'false'
       });
-      on(button, 'click', () => { this.section = id; this.render(); });
+      if (id === 'alerts') button.dataset.route = '/settings';
+      on(button, 'click', () => Router.navigate(`/settings?section=${id}`));
       navigation.appendChild(button);
     });
-    content.appendChild(navigation);
-    const panel = create('section', { className: 'settings-panel', 'aria-label': `Configuración ${this.section}` });
-    content.appendChild(panel);
+    page.appendChild(navigation);
+    const panel = create('div', { className: 'settings-panel' });
+    page.appendChild(panel);
+    Motion.swap(content, page);
     if (this.section === 'accounts') this.renderAccounts(panel);
     else this.renderAlerts(panel);
   },
 
   renderAccounts(panel) {
-    const heading = create('div', { className: 'settings-section-heading' });
-    heading.appendChild(create('h2', { textContent: 'Cuentas' }));
-    const add = create('button', { className: 'btn btn-primary', type: 'button', textContent: 'Agregar cuenta' });
+    const section = create('section', { className: 'panel', 'aria-labelledby': 'accounts-title' });
+    const heading = create('div', { className: 'section-head' });
+    heading.appendChild(create('h2', { id: 'accounts-title', className: 'section-title', textContent: 'Cuentas' }));
+    const add = create('button', { className: 'btn btn-ghost btn-sm', type: 'button', innerHTML: `${icon('plus', 16)}<span>Agregar cuenta</span>` });
     on(add, 'click', () => this.showAccountForm());
     heading.appendChild(add);
-    panel.appendChild(heading);
-    const list = create('div', { className: 'settings-account-list' });
+    section.appendChild(heading);
+    const list = create('div', { className: 'row-list' });
     this.accounts.forEach(account => list.appendChild(this.renderAccount(account)));
-    if (!this.accounts.length) list.appendChild(create('p', { className: 'empty-state-text', textContent: 'Todavía no hay cuentas.' }));
-    panel.appendChild(list);
+    if (!this.accounts.length) list.appendChild(create('p', { className: 'panel-text', textContent: 'Todavía no hay cuentas.' }));
+    section.appendChild(list);
+    panel.appendChild(section);
 
-    const transferHeading = create('div', { className: 'settings-section-heading' });
-    transferHeading.appendChild(create('h2', { textContent: 'Transferencias y conversiones' }));
-    const transferButton = create('button', { className: 'btn btn-ghost', type: 'button', textContent: 'Nuevo movimiento entre cuentas' });
+    const transfers = create('section', { className: 'panel', 'aria-labelledby': 'transfers-title' });
+    const transferHeading = create('div', { className: 'section-head' });
+    transferHeading.appendChild(create('h2', { id: 'transfers-title', className: 'section-title', textContent: 'Transferencias y conversiones' }));
+    const transferButton = create('button', { className: 'btn btn-ghost btn-sm', type: 'button', innerHTML: `${icon('transfer', 16)}<span>Nueva transferencia</span>` });
     on(transferButton, 'click', () => this.showTransferForm());
     transferHeading.appendChild(transferButton);
-    panel.appendChild(transferHeading);
-    this.renderTransfers(panel);
+    transfers.appendChild(transferHeading);
+    panel.appendChild(transfers);
+    this.renderTransfers(transfers);
   },
 
   renderAccount(account) {
-    const card = create('article', { className: 'settings-card' });
-    const heading = create('div', { className: 'settings-section-heading' });
-    const title = `${account.nombre}${account.primary ? ' · Principal' : ''}${account.activo ? '' : ' · Archivada'}`;
-    heading.appendChild(create('h3', { textContent: title }));
-    heading.appendChild(create('span', { className: 'account-card-currency', textContent: account.currency }));
-    card.appendChild(heading);
-    if (account.balanceStatus === 'verified') {
-      const balance = create('p', { className: 'account-card-balance sensitive-value' });
-      this.setSensitive(balance, formatearMoneda(account.balance, account.currency));
-      card.appendChild(balance);
-    }
-    const actions = create('div', { className: 'settings-card-actions' });
-    const detail = create('button', { className: 'btn btn-sm btn-ghost', type: 'button', textContent: 'Ver movimientos' });
+    const row = create('article', { className: `row-item acct-row${account.activo ? '' : ' is-archived'}` });
+    const look = HomePage.cardTreatment(account, this.accounts.indexOf(account));
+    const chip = create('span', { className: 'acct-chip', textContent: account.currency, 'aria-hidden': 'true' });
+    chip.style.setProperty('--wc-from', look.from);
+    chip.style.setProperty('--wc-to', look.to);
+    chip.style.setProperty('--wc-ink', look.ink);
+    row.appendChild(chip);
+    const text = create('div', { className: 'row-text' });
+    const title = create('h3', { className: 'row-title', textContent: account.nombre });
+    if (account.primary) title.appendChild(create('span', { className: 'badge', textContent: 'Principal' }));
+    if (!account.activo) title.appendChild(create('span', { className: 'badge is-muted', textContent: 'Archivada' }));
+    text.appendChild(title);
+    text.appendChild(create('p', { className: 'row-meta', textContent: account.reconciled ? `Conciliada${account.openingDate ? ` desde ${formatFechaCorta(account.openingDate)}` : ''}` : 'Sin conciliar' }));
+    row.appendChild(text);
+    const balance = create('span', { className: 'row-amount sensitive-value' });
+    this.setSensitive(balance, account.balanceStatus === 'verified' ? HomePage.money(account.balance, account.currency) : 'Por conciliar');
+    row.appendChild(balance);
+    const actions = create('div', { className: 'row-actions' });
+    const detail = create('button', { className: 'btn btn-ghost btn-sm', type: 'button', textContent: 'Movimientos' });
     on(detail, 'click', () => this.showAccountDetails(account));
     actions.appendChild(detail);
-    const reconcile = create('button', { className: 'btn btn-sm btn-ghost', type: 'button', textContent: account.reconciled ? 'Editar conciliación' : 'Conciliar saldo' });
-    on(reconcile, 'click', () => this.showReconcileForm(account));
-    actions.appendChild(reconcile);
-    const edit = create('button', { className: 'btn btn-sm btn-ghost', type: 'button', textContent: 'Editar' });
-    on(edit, 'click', () => this.showAccountForm(account));
-    actions.appendChild(edit);
-    if (!account.primary && account.activo) {
-      const primary = create('button', { className: 'btn btn-sm btn-ghost', type: 'button', textContent: 'Hacer principal' });
-      on(primary, 'click', async () => {
-        try { await API.accounts.update(account.id, { primary: true }); await this.render(); }
-        catch (error) { showToast(error.message, 'error'); }
-      });
-      actions.appendChild(primary);
-      const archive = create('button', { className: 'btn btn-sm btn-ghost', type: 'button', textContent: 'Archivar' });
-      on(archive, 'click', async () => {
-        try { await API.accounts.archive(account.id); await this.render(); }
-        catch (error) { showToast(error.message, 'error'); }
-      });
-      actions.appendChild(archive);
-    }
-    if (!account.primary) {
-      const remove = create('button', { className: 'btn btn-sm btn-danger', type: 'button', textContent: 'Eliminar' });
-      on(remove, 'click', async () => {
-        try { await API.accounts.delete(account.id); await this.render(); }
-        catch (error) { showToast(error.message, 'error'); }
-      });
-      actions.appendChild(remove);
-    }
-    card.appendChild(actions);
-    return card;
+    const run = task => async () => {
+      try { await task(); await this.render(); }
+      catch (error) { showToast(error.message, 'error'); }
+    };
+    actions.appendChild(Menu.trigger(`Más acciones para ${account.nombre}`, () => [
+      { label: account.reconciled ? 'Editar conciliación' : 'Conciliar saldo', icon: 'reconcile', run: () => this.showReconcileForm(account) },
+      { label: 'Editar cuenta', icon: 'edit', run: () => this.showAccountForm(account) },
+      !account.primary && account.activo && { label: 'Hacer principal', icon: 'star', run: run(() => API.accounts.update(account.id, { primary: true })) },
+      !account.primary && account.activo && { label: 'Archivar', icon: 'archive', run: run(() => API.accounts.archive(account.id)) },
+      !account.primary && { label: 'Eliminar', icon: 'trash', danger: true, run: () => this.confirm(`Eliminar ${account.nombre}`, 'La cuenta se elimina de forma permanente.', 'Eliminar cuenta', run(() => API.accounts.delete(account.id))) }
+    ]));
+    row.appendChild(actions);
+    return row;
+  },
+
+  confirm(title, text, actionLabel, action) {
+    const footer = create('div', { className: 'modal-actions' });
+    footer.appendChild(create('span', { className: 'modal-actions-spacer' }));
+    footer.appendChild(create('button', { type: 'button', className: 'btn btn-ghost', textContent: 'Cancelar', onClick: () => Modal.hide() }));
+    footer.appendChild(create('button', {
+      type: 'button', className: 'btn btn-danger', textContent: actionLabel,
+      onClick: async () => { Modal.hide(); await action(); }
+    }));
+    Modal.show(title, create('p', { className: 'modal-text', textContent: text }), { footer });
   },
 
   async renderTransfers(panel) {
-    const list = create('div', { className: 'settings-transfer-list' });
+    const list = create('div', { className: 'row-list' });
     panel.appendChild(list);
     try {
       const [transfers, transactions] = await Promise.all([API.transfers.list(), API.transactions.list()]);
-      if (!transfers.length) list.appendChild(create('p', { className: 'account-status-note', textContent: 'Todavía no hay transferencias.' }));
-      transfers.forEach(transfer => {
-        const row = create('article', { className: 'settings-card transfer-row' });
-        const info = create('div', { className: 'transfer-details' });
+      if (!transfers.length) list.appendChild(create('p', { className: 'panel-text', textContent: 'Todavía no hay transferencias. Usalas para mover dinero entre cuentas o registrar una compra de moneda.' }));
+      [...transfers].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '')).forEach(transfer => {
+        const row = create('article', { className: `row-item transfer-row${transfer.status === 'posted' ? '' : ' is-pending'}` });
+        const badge = create('span', { className: 'tx-icon', 'aria-hidden': 'true', innerHTML: icon('transfer', 18) });
+        badge.style.setProperty('--tone', '#8A90C9');
+        row.appendChild(badge);
+        const info = create('div', { className: 'row-text' });
         const from = this.accounts.find(account => account.id === transfer.fromAccountId)?.nombre || 'Cuenta archivada';
         const to = this.accounts.find(account => account.id === transfer.toAccountId)?.nombre || 'Cuenta archivada';
-        info.appendChild(create('strong', { textContent: `${from} → ${to}` }));
+        const title = create('h3', { className: 'row-title', textContent: `${from} a ${to}` });
+        if (transfer.status !== 'posted') title.appendChild(create('span', { className: 'badge is-warn', textContent: 'Programada' }));
+        info.appendChild(title);
         const sentText = formatearMoneda(ledgerAmount(transfer.sentMinor, transfer.fromCurrency), transfer.fromCurrency);
         const receivedText = formatearMoneda(ledgerAmount(transfer.receivedMinor, transfer.toCurrency), transfer.toCurrency);
         const debitText = formatearMoneda(ledgerAmount(transfer.sentMinor + (transfer.feeMinor || 0), transfer.fromCurrency), transfer.fromCurrency);
-        const details = `${sentText} → ${receivedText} · Débito total ${debitText} · Tasa efectiva: ${receivedText} por ${sentText} · ${transfer.fecha} · ${transfer.status === 'posted' ? 'Contabilizada' : 'Programada'}`;
-        const detail = create('p', { className: 'transfer-details sensitive-value' });
-        this.setSensitive(detail, details);
-        info.appendChild(detail);
+        const isConversion = transfer.fromCurrency !== transfer.toCurrency;
+        const metaParts = [formatFechaLarga(transfer.fecha)];
+        if (transfer.reference) metaParts.unshift(transfer.reference);
+        info.appendChild(create('p', { className: 'row-meta', textContent: metaParts.join(', ') }));
+        if (isConversion || transfer.feeMinor) {
+          const rate = create('p', { className: 'row-meta sensitive-value' });
+          this.setSensitive(rate, isConversion
+            ? `Tasa efectiva: ${receivedText} por ${sentText}. Débito total ${debitText}.`
+            : `Débito total ${debitText}.`);
+          info.appendChild(rate);
+        }
         if (transfer.feeMinor) {
-          const fee = create('p', { className: 'account-status-note sensitive-value' });
-          this.setSensitive(fee, `Comisión: ${formatearMoneda(ledgerAmount(transfer.feeMinor, transfer.fromCurrency), transfer.fromCurrency)} (gasto)`);
+          const fee = create('p', { className: 'row-meta sensitive-value' });
+          this.setSensitive(fee, `Comisión: ${formatearMoneda(ledgerAmount(transfer.feeMinor, transfer.fromCurrency), transfer.fromCurrency)}, registrada como gasto.`);
           info.appendChild(fee);
         }
         (transfer.normalizationAllocations || []).forEach(allocation => {
@@ -157,130 +175,174 @@ const SettingsPage = {
           const sources = lineage.map(part => transactions.find(tx => tx.id === part.originalIncomeId)).filter(Boolean);
           if (!sources.length) return;
           const original = sources.map(source => `${source.titulo} (${source.fecha})`).join(', ');
-          const normalization = create('p', { className: 'account-status-note sensitive-value' });
-          this.setSensitive(normalization, `Normaliza ${original}: ${formatearMoneda(ledgerAmount(allocation.receivedMinor, transfer.toCurrency), transfer.toCurrency)} · ejecución ${transfer.postedAt || transfer.fecha}`);
+          const normalization = create('p', { className: 'row-meta sensitive-value' });
+          this.setSensitive(normalization, `Normaliza ${original}: ${formatearMoneda(ledgerAmount(allocation.receivedMinor, transfer.toCurrency), transfer.toCurrency)}, ejecutada el ${transfer.postedAt || transfer.fecha}.`);
           info.appendChild(normalization);
         });
         row.appendChild(info);
-        const actions = create('div', { className: 'settings-card-actions' });
-        const edit = create('button', { className: 'btn btn-sm btn-ghost', type: 'button', textContent: 'Editar' });
-        on(edit, 'click', () => this.showTransferForm(transfer));
-        actions.appendChild(edit);
+        const amount = create('span', { className: 'row-amount sensitive-value is-transfer' });
+        this.setSensitive(amount, isConversion ? `${sentText} a ${receivedText}` : sentText);
+        row.appendChild(amount);
+        const actions = create('div', { className: 'row-actions' });
+        const run = task => async () => {
+          try { await task(); await this.render(); }
+          catch (error) { showToast(error.message, 'error'); }
+        };
         if (transfer.status === 'scheduled') {
-          const post = create('button', { className: 'btn btn-sm btn-primary', type: 'button', textContent: 'Confirmar y contabilizar' });
-          on(post, 'click', async () => {
-            try { await API.transfers.post(transfer.id); await this.render(); }
-            catch (error) { showToast(error.message, 'error'); }
-          });
+          const post = create('button', { className: 'btn btn-ghost btn-sm', type: 'button', textContent: 'Contabilizar' });
+          on(post, 'click', run(() => API.transfers.post(transfer.id)));
           actions.appendChild(post);
         }
-        const remove = create('button', { className: 'btn btn-sm btn-danger', type: 'button', textContent: 'Eliminar' });
-        on(remove, 'click', async () => {
-          try { await API.transfers.delete(transfer.id); await this.render(); }
-          catch (error) { showToast(error.message, 'error'); }
-        });
-        actions.appendChild(remove);
+        actions.appendChild(Menu.trigger(`Más acciones para la transferencia de ${from} a ${to}`, [
+          { label: 'Editar', icon: 'edit', run: () => this.showTransferForm(transfer) },
+          { label: 'Eliminar', icon: 'trash', danger: true, run: () => this.confirm('Eliminar transferencia', `Se elimina la transferencia de ${from} a ${to}.`, 'Eliminar', run(() => API.transfers.delete(transfer.id))) }
+        ]));
         row.appendChild(actions);
         list.appendChild(row);
       });
-    } catch (error) { list.appendChild(create('p', { role: 'alert', textContent: error.message })); }
+    } catch (error) { list.appendChild(create('p', { role: 'alert', className: 'form-error', textContent: error.message })); }
   },
 
   async renderAlerts(panel) {
-    panel.appendChild(create('h2', { textContent: 'Avisos de saldo' }));
-    const form = create('form', { className: 'settings-card' });
+    const prefs = create('section', { className: 'panel', 'aria-labelledby': 'alerts-title' });
+    prefs.appendChild(create('h2', { id: 'alerts-title', className: 'section-title', textContent: 'Avisos de saldo' }));
+    prefs.appendChild(create('p', { className: 'panel-text', textContent: 'Avisos internos únicamente. No se envían correos ni notificaciones y no se ejecutan pagos.' }));
+    const form = create('form', { className: 'form-grid' });
     const lead = create('input', { id: 'alert-lead', className: 'form-control', type: 'number', min: '0', max: '30', step: '1', value: this.settings.alertLeadDays ?? 5 });
-    form.appendChild(this.field('Avisar con anticipación (días calendario)', lead));
+    form.appendChild(this.field('Avisar con anticipación (días)', lead));
     const horizon = create('input', { id: 'alert-horizon', className: 'form-control', type: 'number', min: '1', max: '365', step: '1', value: this.settings.forecastHorizonDays ?? 30 });
     form.appendChild(this.field('Horizonte de pronóstico (días)', horizon));
-    const dailyLabel = create('label', { className: 'checkbox-label' });
-    const daily = create('input', { type: 'checkbox', className: 'form-checkbox' });
+    const dailyLabel = create('label', { className: 'switch-label is-wide' });
+    const daily = create('input', { type: 'checkbox', className: 'switch' });
     daily.checked = this.settings.dailyReview !== false;
     dailyLabel.appendChild(daily);
-    dailyLabel.appendChild(document.createTextNode(' Revisión diaria en el servidor'));
+    dailyLabel.appendChild(create('span', { textContent: 'Revisar los saldos todos los días en el servidor' }));
     form.appendChild(dailyLabel);
-    form.appendChild(create('p', { className: 'account-status-note', textContent: 'Avisos internos únicamente. No se envían correos o notificaciones y no se ejecutan pagos.' }));
     const save = create('button', { className: 'btn btn-primary', type: 'submit', textContent: 'Guardar avisos' });
-    form.appendChild(save);
+    const saveRow = create('div', { className: 'form-actions is-wide' });
+    saveRow.appendChild(save);
+    form.appendChild(saveRow);
     on(form, 'submit', async event => {
       event.preventDefault();
       try {
         this.settings = await API.accounts.updateSettings({ alertLeadDays: Number(lead.value), forecastHorizonDays: Number(horizon.value), dailyReview: daily.checked });
         await this.render();
-        showToast('Preferencias de avisos guardadas');
+        showToast('Avisos guardados');
       } catch (error) { this.showError(form, error.message); }
     });
-    panel.appendChild(form);
+    prefs.appendChild(form);
+    panel.appendChild(prefs);
 
-    const forecasts = await Promise.all(this.accounts.map(async account => ({ account, forecast: await API.accounts.forecast(account.id) })));
-    const list = create('div', { className: 'settings-alert-list' });
-    const alerts = await API.accounts.alerts();
-    if (!alerts.length) list.appendChild(create('p', { className: 'account-status-note', textContent: 'No hay avisos activos.' }));
+    const activeSection = create('section', { className: 'panel', 'aria-labelledby': 'active-alerts-title' });
+    activeSection.appendChild(create('h2', { id: 'active-alerts-title', className: 'section-title', textContent: 'Avisos activos' }));
+    const list = create('div', { className: 'row-list' });
+    activeSection.appendChild(list);
+    panel.appendChild(activeSection);
+    const forecastSection = create('section', { className: 'panel', 'aria-labelledby': 'forecast-title' });
+    forecastSection.appendChild(create('h2', { id: 'forecast-title', className: 'section-title', textContent: 'Pronóstico por cuenta' }));
+    const forecastList = create('div', { className: 'row-list' });
+    forecastSection.appendChild(forecastList);
+    panel.appendChild(forecastSection);
+
+    const [forecasts, alerts] = await Promise.all([
+      Promise.all(this.accounts.map(async account => ({ account, forecast: await API.accounts.forecast(account.id) }))),
+      API.accounts.alerts()
+    ]);
+    if (!alerts.length) {
+      const calm = create('div', { className: 'calm-note' });
+      calm.innerHTML = `${icon('checkCircle', 20)}<span>No hay avisos activos. Tus saldos cubren los pagos programados.</span>`;
+      list.appendChild(calm);
+    }
     alerts.forEach(alert => {
       const account = this.accounts.find(item => item.id === alert.accountId);
-      const row = create('article', { className: 'settings-card account-alert-row' });
-      const info = create('div', { className: 'account-alert-details' });
-      info.appendChild(create('strong', { textContent: account?.nombre || 'Cuenta archivada' }));
-      if (alert.status === 'covered') info.appendChild(create('p', { className: 'account-status-note', textContent: 'Cubierto por una transferencia planificada; el saldo actual no cambia.' }));
-      info.appendChild(create('p', { textContent: `${alert.title} · ${alert.date}` }));
-      const needed = create('p', { className: 'sensitive-value' });
-      this.setSensitive(needed, `Necesitás ${formatearMoneda(ledgerAmount(alert.neededMinor, alert.currency), alert.currency)}`);
-      info.appendChild(needed);
+      const row = create('article', { className: `row-item alert-row${alert.status === 'covered' ? ' is-covered' : ''}` });
+      const badge = create('span', { className: 'tx-icon', 'aria-hidden': 'true', innerHTML: icon(alert.status === 'covered' ? 'checkCircle' : 'alert', 18) });
+      badge.style.setProperty('--tone', alert.status === 'covered' ? '#4ECDC4' : '#FFE66D');
+      row.appendChild(badge);
+      const info = create('div', { className: 'row-text' });
+      info.appendChild(create('h3', { className: 'row-title', textContent: account?.nombre || 'Cuenta archivada' }));
+      info.appendChild(create('p', { className: 'row-meta', textContent: `${alert.title}, ${formatFechaLarga(alert.date)}` }));
+      if (alert.status === 'covered') info.appendChild(create('p', { className: 'row-meta', textContent: 'Cubierto por una transferencia planificada; el saldo actual no cambia.' }));
       if (alert.plannedTransfer) {
-        const coverage = create('p', { className: 'account-status-note sensitive-value' });
-        const planned = alert.coverageTransfers.map(item => `${item.title} · ${item.date} · ${formatearMoneda(ledgerAmount(item.amountMinor, alert.currency), alert.currency)}`).join('; ');
-        this.setSensitive(coverage, `${alert.status === 'covered' ? 'Cobertura planificada' : 'Cobertura parcial'}: ${planned}. El saldo actual no cambia.`);
+        const coverage = create('p', { className: 'row-meta sensitive-value' });
+        const planned = alert.coverageTransfers.map(item => `${item.title}, ${item.date}, ${formatearMoneda(ledgerAmount(item.amountMinor, alert.currency), alert.currency)}`).join('; ');
+        this.setSensitive(coverage, `${alert.status === 'covered' ? 'Cobertura planificada' : 'Cobertura parcial'}: ${planned}.`);
         info.appendChild(coverage);
       }
       row.appendChild(info);
+      const needed = create('span', { className: 'row-amount is-warn sensitive-value' });
+      this.setSensitive(needed, `Faltan ${formatearMoneda(ledgerAmount(alert.neededMinor, alert.currency), alert.currency)}`);
+      row.appendChild(needed);
       list.appendChild(row);
     });
-    panel.appendChild(list);
     forecasts.forEach(({ account, forecast }) => {
       if (!forecast.reconciled) return;
-      const row = create('article', { className: 'settings-card' });
-      row.appendChild(create('h3', { textContent: `${account.nombre} · Pronóstico` }));
-      const min = create('p', { className: 'sensitive-value' });
-      this.setSensitive(min, `Mínimo del horizonte: ${formatearMoneda(ledgerAmount(forecast.minimumMinor, account.currency), account.currency)}`);
-      row.appendChild(min);
-      const nextPayment = create('p', { className: 'account-status-note sensitive-value' });
+      const row = create('article', { className: 'row-item' });
+      const badge = create('span', { className: 'tx-icon', 'aria-hidden': 'true', innerHTML: icon('forecast', 18) });
+      badge.style.setProperty('--tone', '#4ECDC4');
+      row.appendChild(badge);
+      const info = create('div', { className: 'row-text' });
+      info.appendChild(create('h3', { className: 'row-title', textContent: account.nombre }));
+      const nextPayment = create('p', { className: 'row-meta sensitive-value' });
       this.setSensitive(nextPayment, forecast.nextPayment
-        ? `Próximo pago: ${forecast.nextPayment.title} · ${forecast.nextPayment.date} · ${formatearMoneda(ledgerAmount(forecast.nextPayment.amountMinor, account.currency), account.currency)}`
+        ? `Próximo pago: ${forecast.nextPayment.title}, ${formatFechaLarga(forecast.nextPayment.date)}, ${formatearMoneda(ledgerAmount(forecast.nextPayment.amountMinor, account.currency), account.currency)}`
         : 'No hay pagos programados en el horizonte.');
-      row.appendChild(nextPayment);
-      panel.appendChild(row);
+      info.appendChild(nextPayment);
+      row.appendChild(info);
+      const min = create('span', { className: 'row-amount sensitive-value' });
+      min.title = 'Saldo mínimo proyectado en el horizonte';
+      this.setSensitive(min, `Mínimo ${HomePage.money(ledgerAmount(forecast.minimumMinor, account.currency), account.currency)}`);
+      row.appendChild(min);
+      forecastList.appendChild(row);
     });
+    if (!forecastList.childElementCount) forecastList.appendChild(create('p', { className: 'panel-text', textContent: 'Conciliá una cuenta para ver su pronóstico de saldo.' }));
   },
 
   async showAccountDetails(account) {
-    const body = create('div');
-    body.appendChild(create('p', { textContent: `${account.nombre} · ${account.currency}${account.activo ? '' : ' · Archivada'}` }));
-    const balance = create('p', { className: 'sensitive-value' });
-    this.setSensitive(balance, account.balanceStatus === 'verified' ? `Saldo actual: ${formatearMoneda(account.balance, account.currency)}` : 'Saldo actual: Por conciliar');
-    body.appendChild(balance);
+    const body = create('div', { className: 'detail' });
+    const head = create('div', { className: 'detail-hero' });
+    const chip = create('span', { className: 'acct-chip', textContent: account.currency, 'aria-hidden': 'true' });
+    const look = HomePage.cardTreatment(account, this.accounts.indexOf(account));
+    chip.style.setProperty('--wc-from', look.from);
+    chip.style.setProperty('--wc-to', look.to);
+    chip.style.setProperty('--wc-ink', look.ink);
+    head.appendChild(chip);
+    const text = create('div');
+    text.appendChild(create('p', { className: 'detail-title', textContent: `${account.nombre}${account.activo ? '' : ' (archivada)'}` }));
+    const balance = create('p', { className: 'detail-amount sensitive-value' });
+    this.setSensitive(balance, account.balanceStatus === 'verified' ? formatearMoneda(account.balance, account.currency) : 'Saldo por conciliar');
+    text.appendChild(balance);
+    head.appendChild(text);
+    body.appendChild(head);
+    const list = create('div', { className: 'mini-ledger' });
+    body.appendChild(list);
     try {
       const transactions = await API.transactions.list(null, account.id);
-      if (!transactions.length) body.appendChild(create('p', { className: 'account-status-note', textContent: 'No hay movimientos registrados.' }));
-      transactions.forEach(transaction => {
-        const row = create('p', { className: 'sensitive-value' });
-        const amount = transaction.isTransfer
-          ? `${formatearMoneda(transaction.monto, transaction.fromCurrency)} → ${formatearMoneda(transaction.receivedAmount, transaction.toCurrency)}`
-          : formatearMoneda(transaction.monto, transaction.currencyCode || account.currency);
-        this.setSensitive(row, `${transaction.fecha} · ${transaction.titulo} · ${amount}`);
-        body.appendChild(row);
+      if (!transactions.length) list.appendChild(create('p', { className: 'panel-text', textContent: 'No hay movimientos registrados.' }));
+      [...transactions].sort((a, b) => b.fecha.localeCompare(a.fecha)).forEach(transaction => {
+        const row = create('div', { className: 'mini-row' });
+        row.appendChild(create('span', { className: 'mini-date', textContent: formatFechaCorta(transaction.fecha) }));
+        row.appendChild(create('span', { className: 'mini-title', textContent: transaction.titulo }));
+        const amount = create('span', { className: `mini-amount is-${transaction.tipo}` });
+        this.setSensitive(amount, transaction.isTransfer
+          ? `${formatearMoneda(transaction.monto, transaction.fromCurrency)} a ${formatearMoneda(transaction.receivedAmount, transaction.toCurrency)}`
+          : `${transaction.tipo === 'expense' ? '−' : '+'}${formatearMoneda(transaction.monto, transaction.currencyCode || account.currency)}`);
+        row.appendChild(amount);
+        list.appendChild(row);
       });
       const forecast = await API.accounts.forecast(account.id);
       if (forecast.reconciled) {
-        const min = create('p', { className: 'sensitive-value' });
-        this.setSensitive(min, `Mínimo proyectado (${forecast.horizonDays} días): ${formatearMoneda(ledgerAmount(forecast.minimumMinor, account.currency), account.currency)}`);
+        const min = create('p', { className: 'panel-foot sensitive-value' });
+        this.setSensitive(min, `Saldo mínimo proyectado en ${forecast.horizonDays} días: ${formatearMoneda(ledgerAmount(forecast.minimumMinor, account.currency), account.currency)}`);
         body.appendChild(min);
       }
-    } catch (error) { body.appendChild(create('p', { role: 'alert', textContent: error.message })); }
-    const footer = create('div', { className: 'settings-actions' });
+    } catch (error) { body.appendChild(create('p', { role: 'alert', className: 'form-error', textContent: error.message })); }
+    const footer = create('div', { className: 'modal-actions' });
+    footer.appendChild(create('span', { className: 'modal-actions-spacer' }));
     footer.appendChild(create('button', { className: 'btn btn-ghost', type: 'button', textContent: 'Cerrar', onClick: () => Modal.hide() }));
     if (account.activo) {
       footer.appendChild(create('button', {
-        className: 'btn btn-primary', type: 'button', textContent: 'Nuevo movimiento en esta cuenta',
+        className: 'btn btn-primary', type: 'button', innerHTML: `${icon('plus', 18)}<span>Nuevo movimiento</span>`,
         onClick: () => {
           Modal.hide();
           TransactionForm.show(() => this.render({ section: 'accounts' }), null, { accountId: account.id });
@@ -360,7 +422,7 @@ const SettingsPage = {
     primaryLabel.appendChild(primary);
     primaryLabel.appendChild(document.createTextNode(' Cuenta principal'));
     form.appendChild(primaryLabel);
-    const save = create('button', { className: 'btn btn-primary', type: 'submit', textContent: account ? 'Guardar cuenta' : 'Crear cuenta' });
+    const save = create('button', { className: 'btn btn-primary form-submit', type: 'submit', textContent: account ? 'Guardar cuenta' : 'Crear cuenta' });
     form.appendChild(save);
     on(form, 'submit', async event => {
       event.preventDefault();
@@ -429,7 +491,7 @@ const SettingsPage = {
     });
     renderMovements(account.openingDate || getToday());
     form.appendChild(movementGroup);
-    const save = create('button', { className: 'btn btn-primary', type: 'submit', textContent: 'Guardar conciliación' });
+    const save = create('button', { className: 'btn btn-primary form-submit', type: 'submit', textContent: 'Guardar conciliación' });
     form.appendChild(save);
     on(form, 'submit', async event => {
       event.preventDefault();
@@ -444,7 +506,7 @@ const SettingsPage = {
     amount.focus();
   },
 
-  async showTransferForm(existingTransfer = null) {
+  async showTransferForm(existingTransfer = null, onSave = null) {
     const activeAccounts = this.accounts.filter(account => account.activo);
     if (activeAccounts.length < 2) return showToast('Agregá dos cuentas activas para registrar una transferencia', 'error');
     const [transactions, categories, transfers] = await Promise.all([API.transactions.list(), API.categories.list(), API.transfers.list()]);
@@ -538,7 +600,7 @@ const SettingsPage = {
     form.appendChild(allocationGroup);
     const note = create('p', { className: 'account-status-note', textContent: 'No se consulta una cotización. La tasa se obtiene de los importes reales enviados y recibidos.' });
     form.appendChild(note);
-    const save = create('button', { className: 'btn btn-primary', type: 'submit', textContent: 'Guardar movimiento' });
+    const save = create('button', { className: 'btn btn-primary form-submit', type: 'submit', textContent: 'Guardar movimiento' });
     form.appendChild(save);
     const updateAllocationOptions = () => allocationRows.querySelectorAll('select').forEach(select => {
       const account = activeAccounts.find(item => item.id === from.value);
@@ -579,7 +641,9 @@ const SettingsPage = {
         if (existingTransfer) await API.transfers.update(existingTransfer.id, payload);
         else await API.transfers.create(payload);
         Modal.hide();
-        await this.render();
+        showToast(existingTransfer ? 'Transferencia actualizada' : 'Transferencia guardada');
+        if (onSave) await onSave();
+        else await this.render();
       } catch (error) { this.showError(form, error.message); }
     });
     Modal.show('Transferencia o conversión', form);

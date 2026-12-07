@@ -55,58 +55,26 @@ Característica: Dashboard de inicio
     Entonces los valores de ingresos y ahorro no aparecen difuminados
     Y no hay errores críticos en la consola
 
-  Escenario: Favoritos analíticos, controles y tooltips en escritorio
+  Escenario: Analítica, controles y tooltips en escritorio
     Cuando abro la página de inicio
     Y configuro el inicio en modo escritorio
     Y redimensiono el inicio al ancho de escritorio 1280
     Entonces el selector muestra mes y año completos sin preposición
-    Cuando guardo el desglose por categoría como favorito heredado y recargo
-    Entonces aparecen tres tarjetas principales
-    Y el favorito heredado de desglose por categoría se descarta
-    Y las tres métricas principales no tienen estrellas
-    Y las métricas tienen iconos decorativos y el botón dice Nueva transacción
-    Y los controles de inicio aparecen en el orden requerido
+    Y el panel de analítica muestra sus cuatro pestañas
     Y el acceso de Resumen no aparece en la navegación de escritorio
     Y el selector de mes está centrado y destacado
-    Cuando creo un ingreso "Favorito sueldo" de 2100 con clasificación "A" y con IVA cero
-    Y creo un gasto en "Dashboard UI" llamado "Favorito compra" por 500
-    Entonces el tooltip del gráfico "Resumen del mes" muestra datos de euros y porcentajes
+    Cuando creo un ingreso "Analítica sueldo" de 2100 con clasificación "A" y con IVA cero
+    Y creo un gasto en "Dashboard UI" llamado "Analítica compra" por 500
+    Y creo un gasto fijo en "Dashboard UI" llamado "Analítica fijo" por 300
+    Entonces el resultado de analítica "Ingresos" muestra "EUR 2.100,00"
+    Y el resultado de analítica "Gastos netos" muestra "EUR 800,00"
     Y el tooltip del gráfico "Ritmo de gasto" muestra un valor en euros
     Cuando abro la pestaña de analítica "Categorías"
-    Entonces el desglose por categoría sigue en analítica sin estrella
-    Y el desglose por categoría está contraído y se abre y cierra con teclado
-    Y la gráfica "Distribución de gastos" sigue disponible como favorito
-    Y el tooltip del gráfico "Distribución de gastos" muestra datos de euros y porcentajes
-    Y el tooltip del gráfico "Distribución de gastos" se puede explorar con teclado
-    Y marco "Distribución de gastos" como favorito analítico
-    Entonces el favorito analítico de inicio es "Distribución de gastos"
-    Y la réplica favorita contiene un gráfico interactivo
-    Y la réplica favorita es compacta, sin desplazamiento interno y amplía la fila KPI como máximo un 10 por ciento
+    Entonces la categoría "Dashboard UI" de analítica muestra "EUR 800,00"
+    Y el gráfico de distribución se puede explorar con teclado
+    Y la leyenda "Fijo vs Variable" de analítica contiene "Fijo: EUR 300,00"
+    Y la leyenda "Fijo vs Variable" de analítica contiene "Variable: EUR 500,00"
     Y la página no tiene desbordamiento horizontal
-    Y el tooltip del gráfico "Distribución de gastos" muestra datos de euros y porcentajes
-    Cuando navego al mes anterior
-    Entonces el favorito analítico de inicio es "Distribución de gastos"
-    Y no hay datos para el favorito analítico del período actual
-    Cuando navego al mes siguiente
-    Entonces la réplica favorita contiene un gráfico interactivo
-    Cuando creo un gasto fijo en "Dashboard UI" llamado "Favorito fijo" por 300
-    Cuando marco "Fijo vs Variable" como favorito analítico
-    Entonces el favorito analítico de inicio es "Fijo vs Variable"
-    Y la réplica favorita contiene un gráfico interactivo
-    Y la réplica favorita es compacta, sin desplazamiento interno y amplía la fila KPI como máximo un 10 por ciento
-    Y la leyenda de la réplica favorita contiene "Fijo: EUR 300,00"
-    Y la leyenda de la réplica favorita contiene "Variable: EUR 500,00"
-    Cuando redimensiono el inicio al ancho de escritorio 768
-    Entonces la réplica favorita es compacta, sin desplazamiento interno y amplía la fila KPI como máximo un 10 por ciento
-    Y la página no tiene desbordamiento horizontal
-    Cuando redimensiono el inicio al ancho de escritorio 1280
-    Cuando quito el favorito analítico "Fijo vs Variable"
-    Entonces no hay tarjeta de favorito en inicio
-    Cuando marco "IVA acumulado" como favorito analítico
-    Entonces el favorito analítico de inicio es "IVA acumulado"
-    Y la estrella de IVA cero queda dentro de la tarjeta sin tapar el texto
-    Cuando quito el favorito analítico "IVA acumulado"
-    Entonces no hay tarjeta de favorito en inicio
     Cuando hago clic en el botón de ojo
     Entonces los valores de ingresos y ahorro aparecen difuminados
     Y la privacidad indica importes ocultos
@@ -114,8 +82,7 @@ Característica: Dashboard de inicio
     Entonces los valores de ingresos y ahorro no aparecen difuminados
     Y la privacidad indica importes visibles
     Cuando abro la pestaña de analítica "Evolución"
-    Entonces el tooltip del gráfico "Evolución del ahorro" muestra un valor en euros
-    Y el tooltip del gráfico "Evolución porcentual A vs B" muestra porcentajes
+    Entonces el tooltip del gráfico "Últimos seis meses" muestra un valor en euros
     Cuando abro la pestaña de analítica "Resumen"
     Entonces la pestaña de analítica "Resumen" queda seleccionada
     Cuando abro la pestaña de analítica "Metas"
@@ -124,6 +91,21 @@ Característica: Dashboard de inicio
     Entonces el formulario de nueva transacción está abierto
     Cuando redimensiono el inicio al ancho de escritorio 768
     Entonces el diseño de inicio cabe en el viewport
+    Y no hay errores críticos en la consola
+
+  Escenario: Resumen en escritorio redirige a la analítica de inicio
+    Cuando abro la página de inicio
+    Y configuro el inicio en modo escritorio
+    Y abro la ruta de Resumen en modo escritorio
+    Entonces Resumen redirige a la analítica de inicio
+    Y no hay errores críticos en la consola
+
+  Escenario: El selector de mes salta directamente a otro mes
+    Dado que existe una transacción "Mes pasado" de 100 del mes pasado por API en "Dashboard UI"
+    Cuando abro la página de inicio
+    Entonces no veo la transacción "Mes pasado"
+    Cuando abro el selector del mes pasado
+    Entonces veo la transacción "Mes pasado"
     Y no hay errores críticos en la consola
 
   Escenario: Inicio móvil preservado en viewport estrecho

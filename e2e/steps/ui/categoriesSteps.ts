@@ -37,3 +37,22 @@ Then('no veo la categoría {string} en la lista', async function (this: PateSyst
   const categoriesPage = new CategoriesPage(this.page!);
   await categoriesPage.expectCategoryNotVisible(nombre);
 });
+
+When('muevo la categoría {string} después de la siguiente', async function (this: PateSystemWorld, name: string) {
+  const categoriesPage = new CategoriesPage(this.page!);
+  await categoriesPage.moveCategoryAfter(name);
+});
+
+Then('la categoría {string} aparece después de {string} también tras recargar', async function (this: PateSystemWorld, moved: string, other: string) {
+  const categoriesPage = new CategoriesPage(this.page!);
+  const isAfter = async () => {
+    const order = await categoriesPage.cardOrder();
+    return order.indexOf(moved) > order.indexOf(other) && order.indexOf(other) >= 0;
+  };
+  await expect.poll(isAfter).toBe(true);
+  await this.page!.waitForLoadState('networkidle');
+  await categoriesPage.navigate();
+  await this.page!.reload();
+  await this.page!.waitForSelector(categoriesPage.selectors.card, { state: 'visible' });
+  await expect.poll(isAfter).toBe(true);
+});

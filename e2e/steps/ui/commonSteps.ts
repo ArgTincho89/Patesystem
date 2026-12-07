@@ -16,7 +16,7 @@ Given('que existe un usuario autenticado en el navegador', async function (this:
   const cookies = await this.api!.storageState();
   await this.context!.addCookies(cookies.cookies);
   await this.page!.goto('/#/home');
-  await this.page!.waitForSelector('#navbar', { state: 'visible' });
+  await this.page!.waitForSelector('body.is-signed-in #navbar', { state: 'attached' });
   await this.page!.waitForLoadState('networkidle');
 });
 
@@ -70,7 +70,7 @@ Then('veo el formulario de login', async function (this: PateSystemWorld) {
 });
 
 Then('veo la barra de navegación', async function (this: PateSystemWorld) {
-  await this.page!.waitForSelector('#navbar', { state: 'visible' });
+  await this.page!.waitForSelector('body.is-signed-in #navbar', { state: 'attached' });
 });
 
 Then('no hay errores críticos en la consola', async function (this: PateSystemWorld) {

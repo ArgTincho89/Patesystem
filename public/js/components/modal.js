@@ -1,54 +1,44 @@
+// Dialogs: centred glass panel on wide screens, bottom sheet on phones.
 const Modal = {
   previousFocus: null,
   show(title, content, options = {}) {
     const root = $('#modal-root');
     clearElement(root);
-    this.previousFocus = document.activeElement;
+    if (!this.previousFocus || !root.childElementCount) this.previousFocus = document.activeElement;
 
-    const overlay = create('div', {
-      className: 'modal-overlay',
-      style: {
-        position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-        background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center',
-        justifyContent: 'center', zIndex: 150, padding: '16px'
-      }
-    });
+    const overlay = create('div', { className: 'modal-overlay' });
 
     const modal = create('div', {
-      className: 'card fade-in',
+      className: `modal-dialog${options.size ? ` modal-${options.size}` : ''}`,
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': 'modal-title',
-      tabindex: '-1',
-      style: { width: '100%', maxWidth: '440px', maxHeight: '90vh', overflowY: 'auto' }
+      tabindex: '-1'
     });
 
-    const header = create('div', {
-      style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }
-    }, [
-      create('h3', { id: 'modal-title', textContent: title, style: { fontSize: 'var(--font-lg)', fontWeight: '700' } }),
+    const header = create('div', { className: 'modal-header' }, [
+      create('h2', { id: 'modal-title', className: 'modal-title', textContent: title }),
       create('button', {
         type: 'button',
+        className: 'modal-close',
         'aria-label': 'Cerrar',
-        textContent: '✕',
-        style: { background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: '20px', cursor: 'pointer' },
+        innerHTML: icon('close', 18),
         onClick: () => this.hide()
       })
     ]);
 
     modal.appendChild(header);
 
+    const body = create('div', { className: 'modal-body' });
     if (typeof content === 'string') {
-      const body = create('div', { innerHTML: content });
-      modal.appendChild(body);
+      body.innerHTML = content;
     } else if (content instanceof HTMLElement) {
-      modal.appendChild(content);
+      body.appendChild(content);
     }
+    modal.appendChild(body);
 
     if (options.footer) {
-      const footer = create('div', {
-        style: { marginTop: '16px', display: 'flex', gap: '8px', justifyContent: 'flex-end' }
-      });
+      const footer = create('div', { className: 'modal-footer' });
       if (typeof options.footer === 'string') {
         footer.innerHTML = options.footer;
       } else {
@@ -83,14 +73,17 @@ const Modal = {
     });
 
     root.appendChild(overlay);
-    const firstFocusable = $('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', modal);
-    (firstFocusable || modal).focus();
+    document.body.classList.add('has-modal');
+    const firstFocusable = $('input:not([disabled]):not([type="checkbox"]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]):not(.modal-close)', body)
+      || $('button:not([disabled]), [tabindex]:not([tabindex="-1"])', modal);
+    (firstFocusable || modal).focus({ preventScroll: true });
   },
 
   hide() {
     const root = $('#modal-root');
     clearElement(root);
-    if (this.previousFocus?.isConnected) this.previousFocus.focus();
+    document.body.classList.remove('has-modal');
+    if (this.previousFocus?.isConnected) this.previousFocus.focus({ preventScroll: true });
     this.previousFocus = null;
   }
 };

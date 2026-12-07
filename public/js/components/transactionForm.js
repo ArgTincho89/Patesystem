@@ -7,9 +7,10 @@ const TransactionForm = {
     let selectedType = transaction?.tipo || 'expense';
     let selectedCategoryId = transaction?.categoryId || (categories.length > 0 ? categories[0].id : null);
 
-    const form = create('div');
+    const form = create('div', { className: 'tx-form' });
 
-    const typeSelector = create('div', { className: 'type-selector' });
+    const typeSelector = create('div', { className: 'type-selector', role: 'group', 'aria-label': 'Tipo de movimiento' });
+    typeSelector.dataset.active = selectedType;
     ['expense', 'income', 'refund'].forEach(type => {
       const labels = { expense: 'Gasto', income: 'Ingreso', refund: 'Reembolso' };
       const btn = create('button', {
@@ -26,6 +27,7 @@ const TransactionForm = {
         $$('.type-btn', form).forEach(b => b.setAttribute('aria-pressed', 'false'));
         btn.classList.add('active');
         btn.setAttribute('aria-pressed', 'true');
+        typeSelector.dataset.active = type;
         updateCategoryVisibility();
         updateClasifVisibility();
         updateRecurringVisibility();
@@ -34,7 +36,7 @@ const TransactionForm = {
     });
     form.appendChild(typeSelector);
 
-    const accountGroup = create('div', { className: 'form-group' });
+    const accountGroup = create('div', { className: 'form-group is-half' });
     const accountLabel = create('label', { textContent: 'Cuenta' });
     const accountSelect = create('select', { className: 'form-control', id: 'transaction-account' });
     const activeAccounts = accounts.filter(account => account.activo);
@@ -44,10 +46,10 @@ const TransactionForm = {
     accountLabel.setAttribute('for', accountSelect.id);
     accountGroup.appendChild(accountLabel);
     accountGroup.appendChild(accountSelect);
-    accountGroup.appendChild(create('p', { className: 'account-status-note', textContent: 'El importe se interpreta en la moneda de la cuenta. Cambiar de cuenta no convierte el importe.' }));
+    
     form.appendChild(accountGroup);
 
-    const categoryGroup = create('div', { className: 'form-group' });
+    const categoryGroup = create('div', { className: 'form-group is-half' });
     const categoryLabel = create('label', { textContent: 'Categoría' });
     const categorySelect = create('select', { className: 'form-control' });
 
@@ -98,39 +100,39 @@ const TransactionForm = {
     form.appendChild(refundSourceGroup);
 
     function updateCategoryVisibility() {
-      categoryGroup.style.display = (selectedType === 'income') ? 'none' : 'block';
-      refundSourceGroup.style.display = selectedType === 'refund' ? 'block' : 'none';
+      categoryGroup.style.display = (selectedType === 'income') ? 'none' : '';
+      refundSourceGroup.style.display = selectedType === 'refund' ? '' : 'none';
     }
     function updateClasifVisibility() {
-      clasifGroup.style.display = selectedType === 'income' || selectedType === 'expense' ? 'block' : 'none';
+      clasifGroup.style.display = selectedType === 'income' || selectedType === 'expense' ? '' : 'none';
       const validClassifications = selectedType === 'income' ? ['A', 'B', 'Mixto'] : ['fijo', 'variable'];
       const currentClassification = validClassifications.includes(clasifSelect.value)
         ? clasifSelect.value
         : (selectedType === 'income' ? 'A' : 'variable');
       clasifSelect.value = currentClassification;
       Object.entries(classificationCheckboxes).forEach(([value, checkbox]) => {
-        checkbox.parentElement.style.display = validClassifications.includes(value) ? 'inline-flex' : 'none';
+        checkbox.parentElement.style.display = validClassifications.includes(value) ? '' : 'none';
         checkbox.checked = value === currentClassification;
       });
-      incomeSplitGroup.style.display = selectedType === 'income' && currentClassification === 'Mixto' ? 'block' : 'none';
-      ivaGroup.style.display = selectedType === 'income' && (currentClassification === 'A' || currentClassification === 'Mixto') ? 'block' : 'none';
+      incomeSplitGroup.style.display = selectedType === 'income' && currentClassification === 'Mixto' ? '' : 'none';
+      ivaGroup.style.display = selectedType === 'income' && (currentClassification === 'A' || currentClassification === 'Mixto') ? '' : 'none';
     }
     updateCategoryVisibility();
 
-    const titleGroup = create('div', { className: 'form-group' });
+    const titleGroup = create('div', { className: 'form-group is-half' });
     const titleLabel = create('label', { textContent: 'Título (opcional)', for: 'transaction-title' });
     titleGroup.appendChild(titleLabel);
     const titleInput = create('input', {
       className: 'form-control',
       type: 'text',
-      placeholder: 'Si se deja vacío, se usa el nombre de la categoría',
+      placeholder: 'Usa la categoría si lo dejás vacío',
       value: transaction?.titulo || '',
       id: 'transaction-title'
     });
     titleGroup.appendChild(titleInput);
     form.appendChild(titleGroup);
 
-    const amountGroup = create('div', { className: 'form-group' });
+    const amountGroup = create('div', { className: 'form-group amount-group' });
     const amountLabel = create('label', { textContent: 'Monto', for: 'transaction-amount' });
     amountGroup.appendChild(amountLabel);
     const amountInput = create('input', {
@@ -138,18 +140,23 @@ const TransactionForm = {
       type: 'number',
       step: '0.01',
       min: '0.01',
-      placeholder: '0.00',
+      placeholder: '0',
+      inputmode: 'decimal',
       value: transaction?.monto ?? '',
       id: 'transaction-amount'
     });
     const updateAmountCurrency = () => {
       const account = activeAccounts.find(item => item.id === accountSelect.value);
-      amountLabel.textContent = `Monto (${account?.currency || 'EUR'})`;
+      amountLabel.textContent = 'Monto';
+      amountCurrency.textContent = account?.currency || 'EUR';
       amountInput.step = ['JPY', 'KRW', 'CLP', 'PYG', 'BIF', 'DJF', 'GNF', 'KMF', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF'].includes(account?.currency) ? '1' : '0.01';
     };
+    const amountCurrency = create('span', { className: 'amount-currency', 'aria-hidden': 'true' });
     on(accountSelect, 'change', updateAmountCurrency);
     updateAmountCurrency();
-    amountGroup.appendChild(amountInput);
+    const amountField = create('div', { className: 'amount-field' });
+    amountField.append(amountCurrency, amountInput);
+    amountGroup.appendChild(amountField);
     form.appendChild(amountGroup);
 
     const incomeSplitGroup = create('div', { className: 'form-group', style: { display: 'none' } });
@@ -172,7 +179,7 @@ const TransactionForm = {
       amountBInput.value = remainder >= 0 ? String(remainder) : '';
     });
 
-    const ivaGroup = create('div', { className: 'form-group', style: { display: 'none' } });
+    const ivaGroup = create('div', { className: 'form-group is-half', style: { display: 'none' } });
     ivaGroup.appendChild(create('label', { textContent: 'IVA (%)' }));
     const ivaInput = create('input', {
       className: 'form-control',
@@ -188,7 +195,7 @@ const TransactionForm = {
     ivaGroup.appendChild(ivaInput);
     form.appendChild(ivaGroup);
 
-    const dateGroup = create('div', { className: 'form-group' });
+    const dateGroup = create('div', { className: 'form-group is-half' });
     const dateLabel = create('label', { textContent: 'Fecha', for: 'transaction-date' });
     dateGroup.appendChild(dateLabel);
     const dateInput = create('input', {
@@ -209,9 +216,9 @@ const TransactionForm = {
     [['A', 'A'], ['B', 'B'], ['Mixto', 'Mixto'], ['variable', 'Variable'], ['fijo', 'Fijo']].forEach(([value, label]) => {
       clasifSelect.appendChild(create('option', { value, textContent: label }));
     });
-    const classificationOptions = create('div', { className: 'classification-options', style: { display: 'flex', gap: '12px', flexWrap: 'wrap' } });
+    const classificationOptions = create('div', { className: 'classification-options' });
     [['A', 'A'], ['B', 'B'], ['Mixto', 'Mixto'], ['variable', 'Variable'], ['fijo', 'Fijo']].forEach(([value, label]) => {
-      const optionLabel = create('label', { className: 'checkbox-label' });
+      const optionLabel = create('label', { className: 'choice-chip' });
       const checkbox = create('input', { type: 'checkbox', className: 'form-checkbox' });
       checkbox.checked = value === (selectedType === 'income' ? (transaction?.clasificacion || 'A') : (transaction?.clasificacion || 'variable'));
       on(checkbox, 'change', () => {
@@ -227,7 +234,7 @@ const TransactionForm = {
       });
       classificationCheckboxes[value] = checkbox;
       optionLabel.appendChild(checkbox);
-      optionLabel.appendChild(document.createTextNode(` ${label}`));
+      optionLabel.appendChild(create('span', { textContent: label }));
       classificationOptions.appendChild(optionLabel);
     });
     clasifGroup.appendChild(classificationOptions);
@@ -241,15 +248,15 @@ const TransactionForm = {
     updateClasifVisibility();
 
     const recurringGroup = create('div', { className: 'form-group recurring-section' });
-    const recurringLabel = create('label', { className: 'checkbox-label' });
-    const recurringCheckbox = create('input', { type: 'checkbox', className: 'form-checkbox' });
+    const recurringLabel = create('label', { className: 'switch-label' });
+    const recurringCheckbox = create('input', { type: 'checkbox', className: 'switch' });
     recurringLabel.appendChild(recurringCheckbox);
-    recurringLabel.appendChild(document.createTextNode(' Recurrente'));
+    recurringLabel.appendChild(create('span', { textContent: 'Se repite' }));
     recurringGroup.appendChild(recurringLabel);
 
-    const freqGroup = create('div', { className: 'recurring-options', style: { display: 'none', marginTop: '12px' } });
+    const freqGroup = create('div', { className: 'recurring-options', style: { display: 'none' } });
 
-    const freqSelectGroup = create('div', { className: 'form-group' });
+    const freqSelectGroup = create('div', { className: 'form-group is-half' });
     freqSelectGroup.appendChild(create('label', { textContent: 'Frecuencia' }));
     const freqSelect = create('select', { className: 'form-control' });
     freqSelect.appendChild(create('option', { value: 'monthly', textContent: 'Mensual' }));
@@ -262,7 +269,7 @@ const TransactionForm = {
     freqSelectGroup.querySelector('label').setAttribute('for', freqSelect.id);
     freqGroup.appendChild(freqSelectGroup);
 
-    const endDateGroup = create('div', { className: 'form-group' });
+    const endDateGroup = create('div', { className: 'form-group is-half' });
     endDateGroup.appendChild(create('label', { textContent: 'Fecha fin' }));
     const endDateInput = create('input', {
       className: 'form-control',
@@ -272,10 +279,10 @@ const TransactionForm = {
     endDateGroup.querySelector('label').setAttribute('for', endDateInput.id);
     endDateGroup.appendChild(endDateInput);
 
-    const indeterminadoLabel = create('label', { className: 'checkbox-label', style: { marginTop: '8px' } });
+    const indeterminadoLabel = create('label', { className: 'checkbox-label' });
     const indeterminadoCheckbox = create('input', { type: 'checkbox', className: 'form-checkbox' });
     indeterminadoLabel.appendChild(indeterminadoCheckbox);
-    indeterminadoLabel.appendChild(document.createTextNode(' Indeterminado'));
+    indeterminadoLabel.appendChild(create('span', { textContent: 'Sin fecha de fin' }));
     endDateGroup.appendChild(indeterminadoLabel);
 
     on(indeterminadoCheckbox, 'change', () => {
@@ -315,11 +322,11 @@ const TransactionForm = {
     }
     on(recurringCheckbox, 'change', () => {
       recurringEnabled = recurringCheckbox.checked;
-      freqGroup.style.display = recurringEnabled ? 'block' : 'none';
+      freqGroup.style.display = recurringEnabled ? '' : 'none';
     });
 
     function updateRecurringVisibility() {
-      recurringGroup.style.display = (selectedType === 'expense') ? 'block' : 'none';
+      recurringGroup.style.display = (selectedType === 'expense') ? '' : 'none';
     }
     updateRecurringVisibility();
 
@@ -327,7 +334,8 @@ const TransactionForm = {
     const commentsLabel = create('label', { textContent: 'Comentarios' });
     const commentsInput = create('textarea', {
       className: 'form-control',
-      rows: '3',
+      rows: '2',
+      placeholder: 'Opcional',
       id: 'transaction-comments'
     });
     commentsLabel.setAttribute('for', commentsInput.id);
@@ -336,15 +344,18 @@ const TransactionForm = {
     commentsGroup.appendChild(commentsInput);
     form.appendChild(commentsGroup);
 
-    const footer = create('div', { style: { display: 'flex', gap: '8px' } });
+    const footer = create('div', { className: 'modal-actions' });
+    footer.appendChild(create('span', { className: 'modal-actions-spacer' }));
     const cancelBtn = create('button', {
       className: 'btn btn-ghost',
+      type: 'button',
       textContent: 'Cancelar',
       onClick: () => Modal.hide()
     });
     const saveBtn = create('button', {
       className: 'btn btn-primary',
-      textContent: 'Guardar'
+      type: 'button',
+      textContent: isEdit ? 'Guardar cambios' : 'Guardar transacción'
     });
     on(saveBtn, 'click', async () => {
       let titulo = titleInput.value.trim();
@@ -427,7 +438,13 @@ const TransactionForm = {
     footer.appendChild(cancelBtn);
     footer.appendChild(saveBtn);
 
-    Modal.show(isEdit ? 'Editar transacción' : 'Nueva transacción', form, { footer });
-    titleInput.focus();
+    // Visual order: what happened and how much first, details after.
+    form.insertBefore(amountGroup, accountGroup);
+    form.insertBefore(titleGroup, refundSourceGroup.nextSibling);
+    form.insertBefore(dateGroup, titleGroup.nextSibling);
+    form.insertBefore(clasifGroup, incomeSplitGroup);
+    form.appendChild(create('p', { className: 'form-hint', textContent: 'El importe se registra en la moneda de la cuenta. Cambiar de cuenta no convierte el importe.' }));
+    Modal.show(isEdit ? 'Editar transacción' : 'Nueva transacción', form, { footer, size: 'form' });
+    amountInput.focus();
   }
 };

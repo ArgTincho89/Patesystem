@@ -3,102 +3,191 @@ const GoalsPage = {
 
   async render() {
     const content = $('#page-content');
-    const navbar = $('#navbar');
-    navbar.style.display = '';
-    content.style.paddingBottom = '';
-
-    content.innerHTML = '<div class="loading">Cargando...</div>';
+    if (!content.querySelector('.page-goals')) {
+      content.innerHTML = '<div class="page page-goals is-loading" aria-busy="true"><div class="page-head"><div class="skeleton skeleton-title"></div></div><div class="skeleton-row"><div class="skeleton skeleton-tank"></div><div class="skeleton skeleton-tank"></div></div></div>';
+    }
 
     try {
-      const [goals, settings] = await Promise.all([API.goals.list(), API.accounts.settings()]);
+      const month = getCurrentMonth();
+      const [goals, settings, summary] = await Promise.all([
+        API.goals.list(),
+        API.accounts.settings(),
+        API.summary.get(month).catch(() => null)
+      ]);
       this.currencyCode = settings.appCurrency || 'EUR';
-      this.renderContent(content, goals);
+      this.renderContent(content, goals, summary, month);
     } catch (err) {
-      content.innerHTML = `<div class="empty-state"><p>Error: ${err.message}</p></div>`;
+      content.replaceChildren(HomePage.errorState(err.message));
     }
   },
 
-  renderContent(content, goals) {
-    content.innerHTML = '';
-
-    const header = create('div', { className: 'goals-header' });
-    header.appendChild(create('h2', { className: 'page-title', textContent: 'Metas financieras' }));
-    content.appendChild(header);
-
-    if (goals.length > 0) {
-      goals.forEach(goal => {
-        content.appendChild(this.renderGoalCard(goal));
-      });
-    } else {
-      content.appendChild(create('div', {
-        className: 'empty-state',
-        innerHTML: '<div class="empty-state-icon">🎯</div><div class="empty-state-text">No tenés metas configuradas</div>'
-      }));
-    }
-
-    const createBtn = create('button', {
-      className: 'btn btn-primary btn-full',
-      textContent: '+ Crear nueva meta',
-      style: { marginTop: 'var(--space-md)' }
-    });
+  renderContent(content, goals, summary, month) {
+    const page = create('div', { className: 'page page-goals' });
+    const head = create('header', { className: 'page-head' });
+    const titleBlock = create('div');
+    titleBlock.appendChild(create('h1', { className: 'page-title', textContent: 'Metas' }));
+    const [year, m] = month.split('-').map(Number);
+    const daysLeft = new Date(year, m, 0).getDate() - Number(getToday().slice(8, 10));
+    titleBlock.appendChild(create('p', {
+      className: 'page-sub',
+      textContent: `${formatMonth(month)}. ${daysLeft > 0 ? `Quedan ${daysLeft} ${daysLeft === 1 ? 'día' : 'días'} para cerrar el mes.` : 'Hoy cierra el mes.'}`
+    }));
+    head.appendChild(titleBlock);
+    const createBtn = create('button', { type: 'button', className: 'btn btn-primary', innerHTML: `${icon('plus', 18)}<span>Crear nueva meta</span>` });
     on(createBtn, 'click', () => this.openCreateModal());
-    content.appendChild(createBtn);
+    head.appendChild(createBtn);
+    page.appendChild(head);
+
+    if (!goals.length) {
+      const empty = create('div', { className: 'empty-state empty-goals' });
+      empty.innerHTML = `<div class="tank tank-empty" aria-hidden="true"><div class="tank-glass"><span class="tank-target"><span>Meta</span></span></div></div>
+        <p class="empty-state-title">Todavía no tenés metas</p>
+        <p class="empty-state-text">Definí cuánto querés ahorrar o hasta cuánto gastar, y seguí el nivel durante el mes.</p>`;
+      const cta = create('button', { type: 'button', className: 'btn btn-primary', innerHTML: `${icon('plus', 18)}<span>Crear nueva meta</span>` });
+      on(cta, 'click', () => this.openCreateModal());
+      empty.appendChild(cta);
+      page.appendChild(empty);
+      Motion.swap(content, page);
+      return;
+    }
+
+    const progress = Object.fromEntries((summary?.metas || []).map(item => [item.id, item]));
+    const order = { ahorro_mensual: 0, gasto_general: 1, gasto_categoria: 2 };
+    const grid = create('div', { className: 'tank-grid' });
+    [...goals].sort((a, b) => order[a.tipo] - order[b.tipo]).forEach(goal => grid.appendChild(this.renderGoalCard(goal, progress[goal.id], month)));
+    page.appendChild(grid);
+    Motion.swap(content, page);
+
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      $$('.tank', grid).forEach(tank => tank.classList.add('is-filled'));
+    }));
   },
 
-  renderGoalCard(goal) {
-    const card = create('div', { className: 'goal-card' });
+  liquidColor(ratio, isSaving) {
+    if (isSaving) return '#4ECDC4';
+    const t = Math.max(0, Math.min(1, (ratio - 0.6) / 0.4));
+    const a = [78, 205, 196];
+    const mid = [255, 214, 120];
+    const b = [255, 107, 107];
+    const mix = t < 0.5
+      ? a.map((c, i) => Math.round(c + (mid[i] - c) * (t / 0.5)))
+      : mid.map((c, i) => Math.round(c + (b[i] - c) * ((t - 0.5) / 0.5)));
+    return `rgb(${mix.join(', ')})`;
+  },
 
-    const header = create('div', { className: 'goal-card-header' });
-    const titleText = goal.tipo === 'gasto_categoria'
-      ? `Límite de gasto — ${(goal.categoryName || 'Categoría').replace(/^\s*[└─]\s*/, '')}`
-      : goal.tipo === 'gasto_general'
-        ? 'Límite de gasto general'
-        : 'Meta de ahorro mensual';
-    const title = create('div', { className: 'goal-card-title', textContent: titleText });
+  renderGoalCard(goal, progress, month) {
+    const isSaving = goal.tipo === 'ahorro_mensual';
+    const currency = goal.currencyCode || this.currencyCode;
+    const money = value => HomePage.money(value, currency);
+    const active = Boolean(progress) && (goal.meses || []).includes(month);
+    const target = progress?.meta || 0;
+    const current = progress?.progresoActual || 0;
+    const ratio = target > 0 ? Math.max(0, current / target) : 0;
+    const catName = (goal.categoryName || 'Categoría').replace(/^\s*[└─]\s*/, '');
 
-    const actions = create('div', { className: 'goal-card-actions' });
-    const editBtn = create('button', {
-      className: 'icon-btn',
-      innerHTML: '✏️',
-      title: 'Editar meta'
-    });
-    on(editBtn, 'click', () => this.openEditModal(goal));
+    let state = '';
+    if (active) {
+      if (isSaving) state = ratio >= 1 ? 'is-done' : '';
+      else state = ratio > 1 ? 'is-over' : ratio >= 0.85 ? 'is-near' : '';
+    }
+    const card = create('article', { className: `tank-card ${isSaving ? 'is-saving' : 'is-limit'} ${state}${active ? '' : ' is-idle'}` });
 
-    const deleteBtn = create('button', {
-      className: 'icon-btn danger',
-      innerHTML: '🗑️',
-      title: 'Eliminar meta'
-    });
-    on(deleteBtn, 'click', async () => {
-      if (confirm('¿Eliminar esta meta?')) {
-        await API.goals.delete(goal.id);
-        showToast('Meta eliminada');
-        this.render();
-      }
-    });
+    const level = Math.min(ratio, 1.18) * 0.8;
+    const overflow = active && ratio > 1;
+    const tank = create('div', { className: `tank${overflow ? ' is-overflow' : ''}`, 'aria-hidden': 'true' });
+    tank.style.setProperty('--level', active ? level.toFixed(3) : '0');
+    tank.style.setProperty('--liquid', this.liquidColor(ratio, isSaving));
+    tank.innerHTML = `
+      <div class="tank-glass">
+        <div class="tank-liquid">
+          <svg class="tank-wave tank-wave-back" viewBox="0 0 240 20" preserveAspectRatio="none"><path d="M0 10 Q 30 2 60 10 T 120 10 T 180 10 T 240 10 V20 H0 Z"/></svg>
+          <svg class="tank-wave" viewBox="0 0 240 20" preserveAspectRatio="none"><path d="M0 10 Q 30 18 60 10 T 120 10 T 180 10 T 240 10 V20 H0 Z"/></svg>
+        </div>
+        <span class="tank-surplus"></span>
+        <span class="tank-target"><span>${isSaving ? 'Meta' : 'Límite'}</span></span>
+        <span class="tank-ticks"></span>
+      </div>`;
+    if (overflow) {
+      tank.appendChild(create('span', { className: 'tank-overflow', textContent: `+${Math.round((ratio - 1) * 100)} %`, title: isSaving ? 'Por encima de la meta' : 'Por encima del límite' }));
+    }
+    card.appendChild(tank);
 
-    actions.appendChild(editBtn);
-    actions.appendChild(deleteBtn);
-    header.appendChild(title);
-    header.appendChild(actions);
-    card.appendChild(header);
+    const info = create('div', { className: 'tank-info' });
+    const kind = isSaving ? 'Meta de ahorro' : goal.tipo === 'gasto_general' ? 'Límite de gasto general' : `Límite en ${catName}`;
+    info.appendChild(create('p', { className: 'tank-kind', textContent: kind }));
+    const pct = create('p', { className: 'tank-pct' });
+    pct.appendChild(create('span', { textContent: active ? String(Math.round(ratio * 100)) : '—' }));
+    if (active) pct.appendChild(create('small', { textContent: '%' }));
+    info.appendChild(pct);
+
+    const title = isSaving
+      ? `Ahorrar ${active ? money(target) : this.targetText(goal)}`
+      : `Gastar hasta ${active ? money(target) : this.targetText(goal)}${goal.tipo === 'gasto_general' ? ' en total' : ''}`;
+    info.appendChild(create('h2', { className: 'tank-title', textContent: title }));
+
+    let message;
+    if (!active) message = 'No aplica a este mes.';
+    else if (isSaving) {
+      if (current >= target) message = `Meta cumplida. Ahorraste ${money(current - target)} de más.`;
+      else if (current < 0) message = `Vas ${money(-current)} abajo. Te faltan ${money(target - current)}.`;
+      else message = `Te faltan ${money(target - current)}.`;
+    } else {
+      message = current <= target
+        ? `Te quedan ${money(target - current)} para gastar.`
+        : `Te pasaste por ${money(current - target)}.`;
+    }
+    info.appendChild(create('p', { className: 'tank-remaining', textContent: message }));
+    if (active) {
+      info.appendChild(create('p', { className: 'tank-progress', textContent: `${isSaving ? 'Ahorrado' : 'Gastado'} hasta hoy: ${money(current)}` }));
+    }
 
     const modeLabels = {
-      monto_fijo: `${formatearMoneda(goal.montoFijo, goal.currencyCode || 'EUR')}/mes`,
-      porcentaje_salario: `${goal.porcentaje}% del salario`,
-      porcentaje_ingresos_dinamico: `${goal.porcentaje}% de ingresos`
+      monto_fijo: 'Monto fijo por mes',
+      porcentaje_salario: `${goal.porcentaje} % del salario estimado`,
+      porcentaje_ingresos_dinamico: `${goal.porcentaje} % de los ingresos del mes`
     };
-    card.appendChild(create('div', { className: 'goal-card-detail', textContent: modeLabels[goal.modo] || goal.modo }));
-
-    if (goal.meses && goal.meses.length > 0) {
+    const meta = create('p', { className: 'tank-meta' });
+    meta.appendChild(create('span', { textContent: modeLabels[goal.modo] || goal.modo }));
+    if (goal.meses?.length) {
       const sorted = [...goal.meses].sort();
-      const rangeText = sorted.length === 1
-        ? formatMonth(sorted[0])
-        : `${formatMonth(sorted[0])} - ${formatMonth(sorted[sorted.length - 1])}`;
-      card.appendChild(create('div', { className: 'goal-card-range', textContent: rangeText }));
+      const range = sorted.length === 1 ? formatMonth(sorted[0]) : `${formatMonth(sorted[0])} a ${formatMonth(sorted[sorted.length - 1]).toLowerCase()}`;
+      meta.appendChild(create('span', { textContent: range }));
     }
+    info.appendChild(meta);
 
+    const actions = create('div', { className: 'tank-actions' });
+    const editBtn = create('button', { type: 'button', className: 'btn btn-ghost btn-sm', innerHTML: `${icon('edit', 16)}<span>Editar</span>` });
+    on(editBtn, 'click', () => this.openEditModal(goal));
+    const deleteBtn = create('button', { type: 'button', className: 'icon-btn is-danger', innerHTML: icon('trash', 18), title: 'Eliminar meta', 'aria-label': `Eliminar ${kind}` });
+    on(deleteBtn, 'click', () => this.confirmDelete(goal, kind));
+    actions.append(editBtn, deleteBtn);
+    info.appendChild(actions);
+    card.appendChild(info);
     return card;
+  },
+
+  targetText(goal) {
+    if (goal.modo === 'monto_fijo') return HomePage.money(goal.montoFijo, goal.currencyCode || this.currencyCode);
+    if (goal.modo === 'porcentaje_salario') return `el ${goal.porcentaje} % del salario`;
+    return `el ${goal.porcentaje} % de los ingresos`;
+  },
+
+  confirmDelete(goal, kind) {
+    const footer = create('div', { className: 'modal-actions' });
+    footer.appendChild(create('span', { className: 'modal-actions-spacer' }));
+    footer.appendChild(create('button', { type: 'button', className: 'btn btn-ghost', textContent: 'Cancelar', onClick: () => Modal.hide() }));
+    footer.appendChild(create('button', {
+      type: 'button', className: 'btn btn-danger', textContent: 'Eliminar meta',
+      onClick: async () => {
+        try {
+          await API.goals.delete(goal.id);
+          Modal.hide();
+          showToast('Meta eliminada');
+          this.render();
+        } catch (error) { showToast(error.message, 'error'); }
+      }
+    }));
+    Modal.show('Eliminar meta', create('p', { className: 'modal-text', textContent: `Se va a eliminar "${kind}" de todos sus meses. Esta acción no se puede deshacer.` }), { footer });
   },
 
   async openCreateModal() {
@@ -129,7 +218,7 @@ const GoalsPage = {
     const errorDiv = create('div', { className: 'goal-modal-error', style: { display: 'none' } });
     body.appendChild(errorDiv);
 
-    const saveBtn = create('button', { className: 'btn btn-primary btn-full', textContent: 'Guardar meta' });
+    const saveBtn = create('button', { className: 'btn btn-primary', type: 'button', textContent: 'Guardar meta' });
 
     const showError = (msg) => {
       errorDiv.textContent = msg;
@@ -160,7 +249,7 @@ const GoalsPage = {
       }
     });
 
-    const footer = create('div', { style: { display: 'flex', gap: '8px', marginTop: '16px' } });
+    const footer = create('div', { className: 'modal-actions' });
     footer.appendChild(saveBtn);
 
     Modal.show('Crear nueva meta', body, { footer });
@@ -221,7 +310,7 @@ const GoalsPage = {
     const errorDiv = create('div', { className: 'goal-modal-error', style: { display: 'none' } });
     body.appendChild(errorDiv);
 
-    const saveBtn = create('button', { className: 'btn btn-primary btn-full', textContent: 'Actualizar meta' });
+    const saveBtn = create('button', { className: 'btn btn-primary', type: 'button', textContent: 'Guardar cambios' });
 
     const showError = (msg) => {
       errorDiv.textContent = msg;
@@ -245,7 +334,7 @@ const GoalsPage = {
       }
     });
 
-    const footer = create('div', { style: { display: 'flex', gap: '8px', marginTop: '16px' } });
+    const footer = create('div', { className: 'modal-actions' });
     footer.appendChild(saveBtn);
 
     Modal.show('Editar meta', body, { footer });
@@ -316,7 +405,7 @@ const GoalsPage = {
     const container = create('div', { id: 'goal-campos-container' });
 
     const montoGroup = create('div', { className: 'form-group', id: 'goal-campo-monto' });
-    montoGroup.appendChild(create('label', { textContent: 'Monto mensual (€)' }));
+    montoGroup.appendChild(create('label', { textContent: `Monto mensual (${this.currencyCode})` }));
     montoGroup.appendChild(create('input', {
       className: 'form-control', type: 'number', id: 'goal-monto',
       placeholder: '0', min: '0', step: '0.01'
@@ -324,7 +413,7 @@ const GoalsPage = {
     container.appendChild(montoGroup);
 
     const salarioGroup = create('div', { className: 'form-group', id: 'goal-campo-salario', style: { display: 'none' } });
-    salarioGroup.appendChild(create('label', { textContent: 'Salario estimado (€)' }));
+    salarioGroup.appendChild(create('label', { textContent: `Salario estimado (${this.currencyCode})` }));
     salarioGroup.appendChild(create('input', {
       className: 'form-control', type: 'number', id: 'goal-salario',
       placeholder: '0', min: '0', step: '0.01'
@@ -357,8 +446,8 @@ const GoalsPage = {
     section.appendChild(create('label', { textContent: 'Período', style: { marginBottom: '8px', display: 'block', fontWeight: '500' } }));
 
     const tabs = create('div', { className: 'goal-duration-tabs' });
-    const tabUnico = create('button', { className: 'goal-duration-tab active', textContent: 'Mes único' });
-    const tabMultiple = create('button', { className: 'goal-duration-tab', textContent: 'Múltiples meses' });
+    const tabUnico = create('button', { type: 'button', className: 'goal-duration-tab active', textContent: 'Mes único' });
+    const tabMultiple = create('button', { type: 'button', className: 'goal-duration-tab', textContent: 'Varios meses' });
     tabs.appendChild(tabUnico);
     tabs.appendChild(tabMultiple);
     section.appendChild(tabs);
@@ -367,7 +456,7 @@ const GoalsPage = {
 
     const singleContainer = create('div', { id: 'goal-periodo-single' });
     singleContainer.appendChild(create('input', {
-      className: 'form-control', type: 'month', id: 'goal-month-single'
+      className: 'form-control', type: 'month', id: 'goal-month-single', value: getCurrentMonth()
     }));
     inputsContainer.appendChild(singleContainer);
 

@@ -29,3 +29,12 @@ Característica: Gestión de categorías
     Cuando elimino la categoría UI "Editada UI"
     Entonces no veo la categoría "Editada UI" en la lista
     Y no hay errores críticos en la consola
+
+  Escenario: Reordenar categorías desde el menú
+    Dado que existe un usuario autenticado en el navegador
+    Cuando abro la página de categorías
+    Y creo una categoría llamada "Orden A UI"
+    Y creo una categoría llamada "Orden B UI"
+    Y muevo la categoría "Orden A UI" después de la siguiente
+    Entonces la categoría "Orden A UI" aparece después de "Orden B UI" también tras recargar
+    Y no hay errores críticos en la consola
