@@ -32,11 +32,21 @@ function showToast(message, type = 'success') {
   const existing = $('.toast');
   if (existing) existing.remove();
 
-  const toast = create('div', { className: `toast ${type}`, textContent: message });
+  const toast = create('div', { className: `toast ${type}`, role: type === 'error' ? 'alert' : 'status' });
+  toast.innerHTML = icon(type === 'error' ? 'alert' : 'check', 18);
+  toast.appendChild(create('span', { textContent: message }));
   document.body.appendChild(toast);
-  setTimeout(() => toast.remove(), 3000);
+  setTimeout(() => toast.classList.add('is-leaving'), 2800);
+  setTimeout(() => toast.remove(), 3100);
 }
 
 function clearElement(el) {
   while (el.firstChild) el.removeChild(el.firstChild);
 }
+
+// Icons shared by list actions. Decorative: the buttons keep their title.
+const ICONS = {
+  edit: icon('edit', 18),
+  trash: icon('trash', 18),
+  plus: icon('plus', 18)
+};

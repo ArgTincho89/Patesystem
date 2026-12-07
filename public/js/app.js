@@ -1,9 +1,14 @@
 const App = {
   user: null,
+
+  // Mobile or desktop layout, chosen on the login screen (same key as before the redesign).
+  // Without a stored choice the mobile experience is used, as before the redesign.
   experienceKey: 'pate_experience',
 
   getExperience() {
-    return localStorage.getItem(this.experienceKey) === 'desktop' ? 'desktop' : 'mobile';
+    let stored = null;
+    try { stored = localStorage.getItem(this.experienceKey); } catch { stored = null; }
+    return stored === 'desktop' ? 'desktop' : 'mobile';
   },
 
   isDesktop() {
@@ -11,154 +16,166 @@ const App = {
   },
 
   applyExperience() {
-    document.body.classList.toggle('desktop-mode', this.isDesktop());
+    const desktop = this.isDesktop();
+    const changed = document.body.classList.contains('desktop-mode') !== desktop && (document.body.classList.contains('desktop-mode') || document.body.classList.contains('mobile-mode'));
+    document.body.classList.toggle('desktop-mode', desktop);
+    document.body.classList.toggle('mobile-mode', !desktop);
+    requestAnimationFrame(() => Nav.moveIndicators());
+    // Inicio and Resumen arrange the month differently per experience.
+    if (changed && ['/home', '/summary'].includes(Router.currentRoute)) Router.handleRoute();
   },
 
   setExperience(experience) {
     const selected = experience === 'desktop' ? 'desktop' : 'mobile';
-    localStorage.setItem(this.experienceKey, selected);
-    if (this.user) this.applyExperience();
+    try { localStorage.setItem(this.experienceKey, selected); } catch { /* storage unavailable */ }
+    this.applyExperience();
     return selected;
+  },
+
+  setSignedIn(signedIn) {
+    document.body.classList.toggle('is-signed-in', signedIn);
+    if (signedIn) Nav.renderUser();
   },
 
   async refreshAlertIndicator() {
     if (!this.user) return;
     try {
       const alerts = await API.accounts.alerts();
-      const item = document.querySelector('#navbar [data-route="/settings"]');
-      if (item) item.classList.toggle('has-alert', alerts.length > 0);
+      const hasAlerts = alerts.length > 0;
+      $$('#navbar [data-route="/settings"]').forEach(item => item.classList.toggle('has-alert', hasAlerts));
+      $('.dock-more')?.classList.toggle('has-alert', hasAlerts);
     } catch {
       // The alert indicator is non-critical.
     }
   },
 
+  async loadPreferences() {
+    try {
+      const preferences = await API.accounts.settings();
+      localStorage.setItem('pate_app_currency', preferences.appCurrency || 'EUR');
+      localStorage.setItem('pate_locale', preferences.locale || 'es-AR');
+      localStorage.setItem('pate_timezone', preferences.timezone || 'Europe/Madrid');
+    } catch (error) {
+      console.warn('No se pudieron cargar las preferencias financieras:', error.message);
+    }
+  },
+
   async init() {
     this.registerSW();
-    this.renderNavbar();
+    this.applyExperience();
+    Motion.observe($('#page-content'));
+    Nav.render();
+    Palette.init();
 
     try {
       this.user = await API.auth.me();
-      try {
-        const preferences = await API.accounts.settings();
-        localStorage.setItem('pate_app_currency', preferences.appCurrency || 'EUR');
-        localStorage.setItem('pate_locale', preferences.locale || 'es-AR');
-        localStorage.setItem('pate_timezone', preferences.timezone || 'Europe/Madrid');
-      } catch (error) {
-        console.warn('No se pudieron cargar las preferencias financieras:', error.message);
-      }
+      await this.loadPreferences();
+      this.setSignedIn(true);
       await this.refreshAlertIndicator();
-      this.applyExperience();
       if (!window.location.hash || window.location.hash === '#/login') {
         Router.navigate('/home');
       }
     } catch {
       this.user = null;
-      document.body.classList.remove('desktop-mode');
+      this.setSignedIn(false);
       Router.navigate('/login');
     }
 
+    const guard = render => params => {
+      if (!this.user) return Router.navigate('/login');
+      return render(params);
+    };
     Router.register('/login', () => LoginPage.render());
-    Router.register('/home', (params) => {
-      if (!this.user) return Router.navigate('/login');
-      HomePage.render(params);
-    });
-    Router.register('/summary', (params) => {
-      if (!this.user) return Router.navigate('/login');
-      SummaryPage.render(params);
-    });
-    Router.register('/estadisticas', (params) => {
-      if (!this.user) return Router.navigate('/login');
-      EstadisticasPage.render(params);
-    });
-    Router.register('/goals', () => {
-      if (!this.user) return Router.navigate('/login');
-      GoalsPage.render();
-    });
-    Router.register('/categories', () => {
-      if (!this.user) return Router.navigate('/login');
-      CategoriesPage.render();
-    });
-    Router.register('/profile', () => {
-      if (!this.user) return Router.navigate('/login');
-      ProfilePage.render();
-    });
-    Router.register('/settings', (params) => {
-      if (!this.user) return Router.navigate('/login');
-      SettingsPage.render(params);
-    });
-    Router.register('/reset-password', (params) => LoginPage.renderReset(params));
+    Router.register('/home', guard(params => HomePage.render(params)));
+    // Escritorio has no Resumen page: its content is the Analítica panel in Inicio.
+    Router.register('/summary', guard(params => {
+      if (!App.isDesktop()) return SummaryPage.render(params);
+      window.location.replace(`#/home?${params.month ? `month=${params.month}&` : ''}tab=resumen`);
+      return null;
+    }));
+    Router.register('/estadisticas', guard(params => EstadisticasPage.render(params)));
+    Router.register('/goals', guard(() => GoalsPage.render()));
+    Router.register('/categories', guard(() => CategoriesPage.render()));
+    Router.register('/profile', guard(() => ProfilePage.render()));
+    Router.register('/settings', guard(params => SettingsPage.render(params)));
+    Router.register('/reset-password', params => LoginPage.renderReset(params));
 
     Router.init();
+  },
+
+  async onSignedIn(user) {
+    this.user = user;
+    await this.loadPreferences();
+    this.setSignedIn(true);
+    Router.navigate('/home');
+  },
+
+  // Re-render whatever page is on screen after a change made from a global action.
+  refreshRoute() {
+    return Router.handleRoute();
+  },
+
+  newTransaction(options = {}) {
+    return TransactionForm.show(() => this.refreshRoute(), null, options);
+  },
+
+  async newTransfer() {
+    try {
+      const [accounts, settings] = await Promise.all([API.accounts.list(), API.accounts.settings()]);
+      SettingsPage.accounts = accounts;
+      SettingsPage.settings = settings;
+      await SettingsPage.showTransferForm(null, () => this.refreshRoute());
+    } catch (error) {
+      showToast(error.message, 'error');
+    }
+  },
+
+  async newGoal() {
+    if (Router.currentRoute !== '/goals') {
+      Router.navigate('/goals');
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    GoalsPage.openCreateModal();
+  },
+
+  async newCategory() {
+    if (Router.currentRoute !== '/categories') {
+      Router.navigate('/categories');
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    const categories = await API.categories.list();
+    CategoriesPage.showCreateModal($('#page-content'), categories);
+  },
+
+  togglePrivacy() {
+    const hidden = !Viz.isPrivate();
+    localStorage.setItem('pate_hide_income', String(hidden));
+    showToast(hidden ? 'Importes ocultos' : 'Importes visibles');
+    this.refreshRoute();
+  },
+
+  async logout() {
+    try {
+      await API.auth.logout();
+    } catch (error) {
+      showToast(error.message, 'error');
+      return;
+    }
+    this.user = null;
+    this.setSignedIn(false);
+    Router.navigate('/login');
   },
 
   registerSW() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js')
-        .then(reg => {
+        .then(() => {
           navigator.serviceWorker.addEventListener('controllerchange', () => {
             window.location.reload();
           });
         })
         .catch(err => console.warn('SW registration failed:', err));
     }
-  },
-
-  renderNavbar() {
-    const navbar = $('#navbar');
-    navbar.className = 'navbar';
-    navbar.innerHTML = `
-      <button class="navbar-item" data-route="/home">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>
-          <polyline points="9 22 9 12 15 12 15 22"/>
-        </svg>
-        <span>Inicio</span>
-      </button>
-      <button class="navbar-item" data-route="/summary">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-          <path d="M9 12l2 2 4-4"/>
-        </svg>
-        <span>Resumen</span>
-      </button>
-      <button class="navbar-item" data-route="/categories">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
-        </svg>
-        <span>Categorías</span>
-      </button>
-      <button class="navbar-item" data-route="/goals">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="10"/>
-          <circle cx="12" cy="12" r="6"/>
-          <circle cx="12" cy="12" r="2"/>
-        </svg>
-        <span>Metas</span>
-      </button>
-      <button class="navbar-item" data-route="/estadisticas">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-        </svg>
-        <span>Estadísticas</span>
-      </button>
-      <button class="navbar-item" data-route="/profile">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/>
-          <circle cx="12" cy="7" r="4"/>
-        </svg>
-        <span>Perfil</span>
-      </button>
-      <button class="navbar-item" data-route="/settings">
-        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.34 1.88l.06.06-1.7 2.94-.08-.02a1.7 1.7 0 00-1.75.22l-.07.05h-3.4l-.04-.08a1.7 1.7 0 00-1.52-1.06h-.1l-2.94-1.7.02-.08a1.7 1.7 0 00-.22-1.75l-.05-.07v-3.4l.08-.04a1.7 1.7 0 001.06-1.52v-.1l1.7-2.94.08.02a1.7 1.7 0 001.75-.22l.07-.05h3.4l.04.08a1.7 1.7 0 001.52 1.06h.1l2.94 1.7-.02.08a1.7 1.7 0 00.22 1.75l.05.07z"/>
-        </svg>
-        <span>Configuración</span>
-      </button>
-    `;
-
-    $$('.navbar-item', navbar).forEach(item => {
-      on(item, 'click', () => Router.navigate(item.dataset.route));
-    });
   }
 };
 

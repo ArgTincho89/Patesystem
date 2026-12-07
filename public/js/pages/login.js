@@ -1,9 +1,7 @@
 const LoginPage = {
   async render() {
     const content = $('#page-content');
-    const navbar = $('#navbar');
-    navbar.style.display = 'none';
-    content.style.paddingBottom = 'var(--space-xl)';
+    document.body.classList.remove('is-signed-in');
 
     let versionData = { version: '' };
     try {
@@ -12,6 +10,22 @@ const LoginPage = {
     } catch {}
 
     const CHANGELOG = [
+      {
+        v: '1.11.22', date: '07/12/2026',
+        items: [
+          'Nuevo diseño "Flujo": inicio con el flujo del mes y el ahorro neto animado',
+          'Tarjetas de cuentas con saldo y moneda de cada cuenta',
+          'Escritorio: movimientos a la izquierda y panel Analítica a la derecha (Resumen, Categorías, Evolución, Metas)',
+          'Móvil: Gasto por día y Metas del mes ahora están en Resumen',
+          'Metas con tanques que se llenan según el progreso',
+          'Categorías: subcategorías en línea y orden con arrastrar y soltar',
+          'Tocá el mes o el año del título para elegirlos directamente',
+          'Paleta de comandos (Ctrl K) para buscar y navegar',
+          'Gráficos y cifras animados, sin parpadeos al cambiar de mes o período',
+          'Importes con color según el tipo de movimiento',
+          'Login renovado con una frase de finanzas distinta en cada visita'
+        ]
+      },
       {
         v: '1.11.17', date: '05/11/2026',
         items: [
@@ -260,68 +274,64 @@ const LoginPage = {
     ];
 
     content.innerHTML = `
-      <div class="login-page">
-        <div class="login-card">
-          <div class="login-logo">
-            <h1>PateSystem</h1>
-            <p>La información es poder, sobretodo en tus finanzas</p>
-          </div>
-          <div class="experience-picker" role="group" aria-label="Elegir experiencia">
-            <button type="button" class="experience-option" data-experience="mobile" aria-pressed="${App.getExperience() === 'mobile'}">
-              <span class="experience-option-title">Móvil</span>
-              <span class="experience-option-description">Experiencia actual</span>
-            </button>
-            <button type="button" class="experience-option" data-experience="desktop" aria-pressed="${App.getExperience() === 'desktop'}">
-              <span class="experience-option-title">Escritorio</span>
-              <span class="experience-option-description">Nueva experiencia</span>
-            </button>
-          </div>
-          <div class="login-tabs">
-            <button class="login-tab active" data-tab="login">Iniciar sesión</button>
-            <button class="login-tab" data-tab="register">Registrarse</button>
-          </div>
-          <form class="login-form active" id="login-form">
-            <div class="form-group">
-              <label>Nombre de usuario</label>
-              <input type="text" class="form-control" id="login-nombre" required autocomplete="username">
+      <div class="auth">
+        ${this.ribbons()}
+        <div class="auth-inner">
+          <section class="auth-intro" aria-label="PateSystem">
+            <div class="auth-brand">${BRAND_MARK}<span class="wordmark">PateSystem</span></div>
+            <h1 class="auth-headline">Ingresos, gastos y ahorro de cada mes en un solo flujo. La información es poder, sobre todo en tus finanzas.</h1>
+            <figure class="auth-quote"><blockquote></blockquote><figcaption></figcaption></figure>
+          </section>
+          <section class="auth-card" aria-label="Acceso">
+            <div class="login-tabs segmented" role="tablist" aria-label="Acceso">
+              <button type="button" class="login-tab segmented-option active" role="tab" aria-selected="true" aria-pressed="true" data-tab="login">Iniciar sesión</button>
+              <button type="button" class="login-tab segmented-option" role="tab" aria-selected="false" aria-pressed="false" data-tab="register">Crear cuenta</button>
             </div>
-            <div class="form-group">
-              <label>Contraseña</label>
-              <input type="password" class="form-control" id="login-password" required autocomplete="current-password">
+            <form class="login-form active" id="login-form">
+              <div class="form-group">
+                <label for="login-nombre">Nombre de usuario</label>
+                <input type="text" class="form-control" id="login-nombre" required autocomplete="username">
+              </div>
+              <div class="form-group">
+                <label for="login-password">Contraseña</label>
+                <input type="password" class="form-control" id="login-password" required autocomplete="current-password">
+              </div>
+              <button type="submit" class="btn btn-primary btn-full btn-lg">Iniciar sesión</button>
+              <a href="#" id="forgot-link" class="auth-link">Olvidé mi contraseña</a>
+            </form>
+            <form class="login-form" id="register-form">
+              <div class="form-group">
+                <label for="register-nombre">Nombre de usuario</label>
+                <input type="text" class="form-control" id="register-nombre" required autocomplete="username">
+              </div>
+              <div class="form-group">
+                <label for="register-email">Email</label>
+                <input type="email" class="form-control" id="register-email" required autocomplete="email">
+              </div>
+              <div class="form-group">
+                <label for="register-password">Contraseña</label>
+                <input type="password" class="form-control" id="register-password" required minlength="6" autocomplete="new-password" placeholder="Mínimo 6 caracteres">
+              </div>
+              <button type="submit" class="btn btn-primary btn-full btn-lg">Crear cuenta</button>
+            </form>
+            <div class="experience-field">
+              <span class="experience-label" id="experience-label">Experiencia</span>
+              <div class="segmented experience-picker" role="group" aria-labelledby="experience-label">
+                <button type="button" class="segmented-option experience-option" data-experience="mobile" aria-pressed="${App.getExperience() === 'mobile'}">${icon('phone', 16)}<span>Móvil</span></button>
+                <button type="button" class="segmented-option experience-option" data-experience="desktop" aria-pressed="${App.getExperience() === 'desktop'}">${icon('monitor', 16)}<span>Escritorio</span></button>
+              </div>
             </div>
-            <button type="submit" class="btn btn-primary btn-full">Iniciar sesión</button>
-            <p class="text-center mt-md">
-              <a href="#" id="forgot-link" style="font-size: var(--font-sm);">¿Olvidaste tu contraseña?</a>
-            </p>
-            <p class="text-center mt-sm">
-              <button type="button" id="clear-cache-btn" class="btn btn-ghost btn-sm" style="font-size: var(--font-xs); opacity: 0.5;">Limpiar caché y recargar</button>
-            </p>
-          </form>
-          <form class="login-form" id="register-form">
-            <div class="form-group">
-              <label>Nombre</label>
-              <input type="text" class="form-control" id="register-nombre" required autocomplete="username">
+            <div class="auth-foot">
+              <button type="button" class="version-toggle" id="version-toggle" aria-expanded="false" aria-controls="version-changelog">
+                <span>Novedades${versionData.version ? ` de la versión ${versionData.version}` : ''}</span>${icon('chevronDown', 16)}
+              </button>
+              <button type="button" id="clear-cache-btn" class="auth-link is-quiet">Limpiar caché y recargar</button>
             </div>
-            <div class="form-group">
-              <label>Email</label>
-              <input type="email" class="form-control" id="register-email" required autocomplete="email">
-            </div>
-            <div class="form-group">
-              <label>Contraseña</label>
-              <input type="password" class="form-control" id="register-password" required minlength="6" autocomplete="new-password">
-            </div>
-            <button type="submit" class="btn btn-primary btn-full">Crear cuenta</button>
-          </form>
-          <div class="version-section">
-            <button type="button" class="version-toggle" id="version-toggle">
-              ${versionData.version ? `v${versionData.version}` : ''}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="6 9 12 15 18 9"/></svg>
-            </button>
-            <div class="version-changelog" id="version-changelog">
+            <div class="version-changelog" id="version-changelog" hidden>
               ${CHANGELOG.map(entry => `
                 <div class="changelog-entry">
                   <div class="changelog-header">
-                    <span class="changelog-version">v${entry.v}</span>
+                    <span class="changelog-version">${entry.v}</span>
                     <span class="changelog-date">${entry.date}</span>
                   </div>
                   <ul class="changelog-list">
@@ -330,61 +340,71 @@ const LoginPage = {
                 </div>
               `).join('')}
             </div>
-          </div>
+          </section>
         </div>
       </div>
     `;
 
-    $$('[data-experience]').forEach(option => {
-      on(option, 'click', () => {
-        const selected = App.setExperience(option.dataset.experience);
-        $$('[data-experience]').forEach(item => {
-          item.setAttribute('aria-pressed', String(item.dataset.experience === selected));
-        });
-      });
-    });
+    // A different finance quote on every visit.
+    const quote = pickFinanceQuote();
+    $('.auth-quote blockquote', content).textContent = quote.text;
+    $('.auth-quote figcaption', content).textContent = quote.author;
 
     $$('.login-tab').forEach(tab => {
       on(tab, 'click', () => {
-        $$('.login-tab').forEach(t => t.classList.remove('active'));
+        $$('.login-tab').forEach(t => {
+          t.classList.remove('active');
+          t.setAttribute('aria-selected', 'false');
+          t.setAttribute('aria-pressed', 'false');
+        });
         $$('.login-form').forEach(f => f.classList.remove('active'));
         tab.classList.add('active');
+        tab.setAttribute('aria-selected', 'true');
+        tab.setAttribute('aria-pressed', 'true');
         $(`#${tab.dataset.tab}-form`).classList.add('active');
+        $(`#${tab.dataset.tab}-form input`).focus();
+      });
+    });
+
+    $$('[data-experience]').forEach(option => {
+      on(option, 'click', () => {
+        const selected = App.setExperience(option.dataset.experience);
+        $$('[data-experience]').forEach(item => item.setAttribute('aria-pressed', String(item.dataset.experience === selected)));
       });
     });
 
     on($('#version-toggle'), 'click', () => {
-      $('#version-changelog').classList.toggle('open');
+      const log = $('#version-changelog');
+      log.hidden = !log.hidden;
+      $('#version-toggle').setAttribute('aria-expanded', String(!log.hidden));
     });
 
     on($('#login-form'), 'submit', async (e) => {
       e.preventDefault();
+      const button = $('#login-form button[type="submit"]');
+      button.disabled = true;
       try {
-        App.user = await API.auth.login({
+        const user = await API.auth.login({
           nombre: $('#login-nombre').value,
           password: $('#login-password').value
         });
-        App.applyExperience();
-        navbar.style.display = '';
-        content.style.paddingBottom = '';
-        Router.navigate('/home');
+        await App.onSignedIn(user);
       } catch (err) {
         showToast(err.message, 'error');
+      } finally {
+        button.disabled = false;
       }
     });
 
     on($('#register-form'), 'submit', async (e) => {
       e.preventDefault();
       try {
-        App.user = await API.auth.register({
+        const user = await API.auth.register({
           nombre: $('#register-nombre').value,
           email: $('#register-email').value,
           password: $('#register-password').value
         });
-        App.applyExperience();
-        navbar.style.display = '';
-        content.style.paddingBottom = '';
-        Router.navigate('/home');
+        await App.onSignedIn(user);
       } catch (err) {
         showToast(err.message, 'error');
       }
@@ -395,16 +415,18 @@ const LoginPage = {
       const form = create('div');
       form.innerHTML = `
         <div class="form-group">
-          <label>Email</label>
-          <input type="email" class="form-control" id="forgot-email" placeholder="Tu email">
+          <label for="forgot-email">Email de tu cuenta</label>
+          <input type="email" class="form-control" id="forgot-email" autocomplete="email">
+          <p class="form-hint">Te enviamos un enlace para crear una contraseña nueva.</p>
         </div>
       `;
-      const footer = create('div', { style: { display: 'flex', gap: '8px' } });
+      const footer = create('div', { className: 'modal-actions' });
+      footer.appendChild(create('span', { className: 'modal-actions-spacer' }));
       footer.appendChild(create('button', {
-        className: 'btn btn-ghost', textContent: 'Cancelar', onClick: () => Modal.hide()
+        className: 'btn btn-ghost', type: 'button', textContent: 'Cancelar', onClick: () => Modal.hide()
       }));
       footer.appendChild(create('button', {
-        className: 'btn btn-primary', textContent: 'Enviar enlace'
+        className: 'btn btn-primary', type: 'button', textContent: 'Enviar enlace'
       }));
 
       Modal.show('Recuperar contraseña', form, { footer });
@@ -443,23 +465,25 @@ const LoginPage = {
 
   renderReset(params) {
     const content = $('#page-content');
-    const navbar = $('#navbar');
-    navbar.style.display = 'none';
+    document.body.classList.remove('is-signed-in');
 
     content.innerHTML = `
-      <div class="login-page">
-        <div class="login-card">
-          <div class="login-logo">
-            <h1>PateSystem</h1>
-            <p>Nueva contraseña</p>
-          </div>
-          <form id="reset-form">
-            <div class="form-group">
-              <label>Nueva contraseña</label>
-              <input type="password" class="form-control" id="reset-password" required minlength="6">
-            </div>
-            <button type="submit" class="btn btn-primary btn-full">Restablecer</button>
-          </form>
+      <div class="auth">
+        ${this.ribbons()}
+        <div class="auth-inner">
+          <section class="auth-intro" aria-label="PateSystem">
+            <div class="auth-brand">${BRAND_MARK}<span class="wordmark">PateSystem</span></div>
+            <h1 class="auth-headline">Elegí una contraseña nueva.</h1>
+          </section>
+          <section class="auth-card" aria-label="Nueva contraseña">
+            <form id="reset-form" class="login-form active">
+              <div class="form-group">
+                <label for="reset-password">Nueva contraseña</label>
+                <input type="password" class="form-control" id="reset-password" required minlength="6" autocomplete="new-password" placeholder="Mínimo 6 caracteres">
+              </div>
+              <button type="submit" class="btn btn-primary btn-full btn-lg">Guardar contraseña</button>
+            </form>
+          </section>
         </div>
       </div>
     `;
@@ -474,5 +498,34 @@ const LoginPage = {
         showToast(err.message, 'error');
       }
     });
+  },
+
+  // Full-bleed background: ribbons of money flowing across the screen.
+  ribbons() {
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const specs = [
+      [-80, 250, 1520, 140, 64, 'auth-tc', 0.55],
+      [-80, 330, 1520, 520, 38, 'auth-tt', 0.45],
+      [-80, 420, 1520, 300, 90, 'auth-tc', 0.3],
+      [-80, 520, 1520, 690, 26, 'auth-ty', 0.5],
+      [-80, 600, 1520, 430, 52, 'auth-tt', 0.28],
+      [-80, 700, 1520, 820, 30, 'auth-tc', 0.4],
+      [-80, 160, 1520, 40, 22, 'auth-tt', 0.35]
+    ];
+    const ribbons = specs.map(([x0, y0, x1, y1, w, fill, opacity], index) => {
+      const xm = (x0 + x1) / 2;
+      const d = `M${x0},${y0} C${xm},${y0} ${xm},${y1} ${x1},${y1} L${x1},${y1 + w} C${xm},${y1 + w} ${xm},${y0 + w} ${x0},${y0 + w} Z`;
+      const center = `M${x0},${y0 + w / 2} C${xm},${y0 + w / 2} ${xm},${y1 + w / 2} ${x1},${y1 + w / 2}`;
+      const stream = reduced ? '' : `<path class="auth-stream" d="${center}" pathLength="100"/>`;
+      return `<g class="auth-ribbon" style="--i:${index}"><path d="${d}" fill="url(#${fill})" opacity="${opacity}"/>${stream}</g>`;
+    }).join('');
+    return `<svg class="auth-bg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id="auth-tc" x1="0" x2="1"><stop offset="0" stop-color="#4ECDC4"/><stop offset=".55" stop-color="#4ECDC4" stop-opacity=".7"/><stop offset="1" stop-color="#FF6B6B"/></linearGradient>
+        <linearGradient id="auth-tt" x1="0" x2="1"><stop offset="0" stop-color="#4ECDC4" stop-opacity=".25"/><stop offset="1" stop-color="#4ECDC4"/></linearGradient>
+        <linearGradient id="auth-ty" x1="0" x2="1"><stop offset="0" stop-color="#FFE66D" stop-opacity=".2"/><stop offset="1" stop-color="#FFE66D"/></linearGradient>
+      </defs>
+      ${ribbons}
+    </svg>`;
   }
 };

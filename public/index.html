@@ -2,8 +2,8 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="theme-color" content="#1a1a2e">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#12142A">
   <meta name="description" content="PateSystem - Finanzas personales">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -11,6 +11,9 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="preload" href="/fonts/hanken-grotesk-latin-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/bricolage-grotesque-latin-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/hanken-grotesk-latin-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/css/variables.css">
   <link rel="stylesheet" href="/css/base.css">
   <link rel="stylesheet" href="/css/components.css">
@@ -23,14 +26,19 @@
     <div id="modal-root"></div>
   </div>
 
+  <script src="/js/utils/icons.js"></script>
   <script src="/js/utils/dom.js"></script>
   <script src="/js/utils/format.js"></script>
   <script src="/js/api.js"></script>
+  <script src="/js/utils/motion.js"></script>
+  <script src="/js/utils/quotes.js"></script>
+  <script src="/js/components/viz.js"></script>
+  <script src="/js/components/menu.js"></script>
   <script src="/js/components/navbar.js"></script>
+  <script src="/js/components/palette.js"></script>
   <script src="/js/components/modal.js"></script>
   <script src="/js/components/monthSelector.js"></script>
   <script src="/js/components/transactionForm.js"></script>
-  <script src="/js/components/charts.js"></script>
   <script src="/js/pages/login.js"></script>
   <script src="/js/pages/home.js"></script>
   <script src="/js/pages/summary.js"></script>

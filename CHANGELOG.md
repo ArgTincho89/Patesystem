@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.11.22] - 2026-12-07
+
+### Added
+- Nuevo diseño "Flujo": inicio con el flujo del mes (de dónde entra y a dónde va el dinero) y el ahorro neto animado.
+- Tarjetas de cuentas con saldo, moneda y estilo propio para cada cuenta.
+- Escritorio: movimientos a la izquierda y panel "Analítica" a la derecha con Resumen, Categorías, Evolución y Metas.
+- Móvil: "Gasto por día" y "Metas del mes" pasan a Resumen; tocar un día abre Inicio filtrado por ese día.
+- Metas con tanques que se llenan según el progreso y muestran el excedente.
+- Categorías: creación rápida, subcategorías en línea y orden con arrastrar y soltar (también con teclado y pulsación larga en móvil).
+- Selector de mes y año: tocá el mes o el año del título para saltar directamente.
+- Paleta de comandos (Ctrl K) para buscar y navegar.
+- Login renovado con el logo en grande y una frase de finanzas distinta en cada visita.
+
+### Changed
+- Los gráficos y cifras se animan al entrar y pasan de un valor a otro sin parpadeos al cambiar de mes, período o categoría.
+- Importes con color por tipo: gastos en coral, ingresos en verde agua, reembolsos en ámbar y transferencias en gris.
+- En la experiencia Escritorio, Resumen se integra en Inicio (Analítica); el enlace a Resumen lleva al panel.
+
 ## [1.11.17] - 2026-11-05
 
 ### Added

@@ -1,1007 +1,6 @@
 const HomePage = {
   currentMonth: null,
-  activeAnalyticsTab: 'resumen',
-  chartResizeObserver: null,
-  statFitObserver: null,
-  favorite: null,
-  desktopStatsRow: null,
-  desktopAnalyticsRoot: null,
-
-  async render(params) {
-    const content = $('#page-content');
-    const navbar = $('#navbar');
-    const desktop = App.isDesktop();
-    navbar.style.display = '';
-    content.style.paddingBottom = '';
-
-    this.currentMonth = params?.month || getCurrentMonth();
-
-    if (params?.month) {
-      content.classList.remove('visible');
-      await new Promise(r => setTimeout(r, 120));
-    }
-
-    content.classList.add('page-content-fade');
-    content.innerHTML = '<div class="loading">Cargando...</div>';
-
-    try {
-      const [summary, transactions, categories, goals, burnRate, accounts] = await Promise.all([
-        API.summary.get(this.currentMonth),
-        API.transactions.list(this.currentMonth),
-        API.categories.list(),
-        desktop ? API.goals.list(this.currentMonth).catch(() => []) : Promise.resolve([]),
-        desktop ? API.summary.burnRate(this.currentMonth, 1).catch(() => null) : Promise.resolve(null),
-        API.accounts.list()
-      ]);
-
-      localStorage.setItem('pate_app_currency', summary.activeCurrency || 'EUR');
-      this.renderContent(content, summary, transactions, categories, { desktop, goals, burnRate, accounts });
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          content.classList.add('visible');
-        });
-      });
-    } catch (err) {
-      content.innerHTML = `<div class="empty-state"><p>Error: ${err.message}</p></div>`;
-      content.classList.add('visible');
-    }
-  },
-
-  renderContent(content, summary, transactions, categories, options = {}) {
-    this.statFitObserver?.disconnect();
-    if (options.desktop) {
-      this.renderDesktopContent(content, summary, transactions, categories, options);
-      return;
-    }
-
-    const catMap = {};
-    categories.forEach(c => catMap[c.id] = c);
-
-    content.innerHTML = '';
-
-    let transactionPane = content;
-    if (options.desktop) {
-      const workspace = create('div', { className: 'desktop-home-workspace' });
-      const transactionsPanel = create('section', { className: 'desktop-home-transactions', 'aria-label': 'Inicio' });
-      const analyticsPanel = create('section', { className: 'desktop-home-analytics', 'aria-label': 'Analítica' });
-      const analyticsScroll = create('div', { className: 'desktop-home-analytics-scroll' });
-
-      transactionsPanel.appendChild(create('h1', { className: 'page-title desktop-home-title', textContent: 'Inicio' }));
-      analyticsPanel.appendChild(create('h2', { className: 'page-title desktop-analytics-title', textContent: 'Analítica' }));
-      analyticsPanel.appendChild(analyticsScroll);
-      workspace.appendChild(transactionsPanel);
-      workspace.appendChild(analyticsPanel);
-      content.appendChild(workspace);
-      transactionPane = transactionsPanel;
-
-      SummaryPage.renderContent(analyticsScroll, summary, options.goals || [], options.burnRate, {
-        hideMonthNav: true,
-        categoryDisclosure: true
-      });
-    }
-
-    const monthNav = createMonthSelector(this.currentMonth, (newMonth) => {
-      this.currentMonth = newMonth;
-      Router.navigate(`/home?month=${newMonth}`);
-    }, { allowFuture: true });
-    transactionPane.appendChild(monthNav);
-
-    const incomeHidden = localStorage.getItem('pate_hide_income') === 'true';
-
-    const statsRow = create('div', { className: 'stats-row home-stats' });
-
-    const savingsColor = summary.ahorro >= 0 ? 'var(--success)' : 'var(--danger)';
-
-    const incomeCard = this.createStat('Ingresos', this.metricCurrencyRows(summary, 'income', summary.ingresos), 'var(--income-color)');
-    statsRow.appendChild(incomeCard);
-    statsRow.appendChild(this.createStat('Gastos', this.metricCurrencyRows(summary, 'expenses', summary.gastosNetos), 'var(--expense-color)'));
-    const savingsCard = this.createStat('Ahorro', this.metricCurrencyRows(summary, 'savings', summary.ahorro), savingsColor);
-    statsRow.appendChild(savingsCard);
-
-    const incomeVal = incomeCard.querySelector('.stat-value');
-    const savingsVal = savingsCard.querySelector('.stat-value');
-    if (incomeHidden) {
-      incomeVal.classList.add('income-blurred');
-      savingsVal.classList.add('income-blurred');
-    }
-
-    if (!options.desktop) transactionPane.appendChild(statsRow);
-    if (!options.desktop) transactionPane.appendChild(this.renderAccountCards(options.accounts || []));
-    if (!options.desktop) {
-      this.observeStatRow(statsRow);
-      requestAnimationFrame(() => this.fitStatValues(statsRow));
-    }
-
-    if (transactions.length > 0 || this.hasActiveFilters()) {
-      const txSection = create('div');
-
-      const txHeader = create('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' } });
-      txHeader.appendChild(create('h3', {
-        textContent: 'Transacciones',
-        style: { fontSize: 'var(--font-md)', margin: 0 }
-      }));
-
-      const txActions = create('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } });
-
-      const SVG_EYE_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
-      const SVG_EYE_CLOSED = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
-
-      const eyeBtn = create('button', {
-        className: 'eye-toggle-btn',
-        innerHTML: incomeHidden ? SVG_EYE_CLOSED : SVG_EYE_OPEN,
-        title: incomeHidden ? 'Mostrar ingresos' : 'Ocultar ingresos'
-      });
-      on(eyeBtn, 'click', () => {
-        const nowHidden = localStorage.getItem('pate_hide_income') !== 'true';
-        this.applyPrivacy(nowHidden);
-        incomeVal.classList.toggle('income-blurred', nowHidden);
-        savingsVal.classList.toggle('income-blurred', nowHidden);
-        eyeBtn.innerHTML = nowHidden ? SVG_EYE_CLOSED : SVG_EYE_OPEN;
-        eyeBtn.title = nowHidden ? 'Mostrar ingresos' : 'Ocultar ingresos';
-      });
-      txActions.appendChild(eyeBtn);
-
-      const filterBtn = create('button', {
-        className: 'btn btn-sm btn-ghost btn-filter',
-        textContent: this.hasActiveFilters() ? 'Filtrando' : 'Filtrar'
-      });
-      if (this.hasActiveFilters()) filterBtn.style.color = 'var(--accent)';
-      on(filterBtn, 'click', () => this.showFilterModal(categories, transactions));
-      txActions.appendChild(filterBtn);
-      txHeader.appendChild(txActions);
-      txSection.appendChild(txHeader);
-
-      const filtered = this.applyFilters(transactions);
-
-      if (filtered.length === 0) {
-        txSection.appendChild(create('div', {
-          className: 'empty-state',
-          innerHTML: '<p class="empty-state-text">No hay transacciones con estos filtros</p>'
-        }));
-      } else {
-        const grouped = groupTransactionsByDate(filtered);
-        grouped.forEach(group => {
-          const dayHeader = create('div', { className: 'day-header', textContent: formatFechaLarga(group.fecha) });
-          txSection.appendChild(dayHeader);
-
-          group.items.forEach(tx => {
-            const cat = catMap[tx.categoryId];
-            const publicLabel = `${tx.titulo}, ${tx.isTransfer ? `${formatearMoneda(tx.monto, tx.fromCurrency)} a ${formatearMoneda(tx.receivedAmount, tx.toCurrency)}` : formatearMoneda(tx.monto, tx.currencyCode || 'EUR')}`;
-            const privateLabel = `${tx.titulo}, importe oculto`;
-            const item = create('div', {
-              className: 'transaction-item', role: 'button', tabindex: '0',
-              'aria-label': localStorage.getItem('pate_hide_income') === 'true' ? privateLabel : publicLabel
-            });
-            item.dataset.publicAriaLabel = publicLabel;
-            item.dataset.privateAriaLabel = privateLabel;
-
-            const colors = { expense: 'var(--expense-color)', income: 'var(--income-color)', refund: 'var(--refund-color)', transfer: 'var(--accent)' };
-            const icons = { expense: '💸', income: '💰', refund: '↩️', transfer: '↔️' };
-
-            const iconBg = colors[tx.tipo] || 'var(--text-muted)';
-            const icon = create('div', {
-              className: 'transaction-icon',
-              style: { background: `${iconBg}22`, color: iconBg },
-              textContent: icons[tx.tipo]
-            });
-
-            const info = create('div', { className: 'transaction-info' });
-            info.appendChild(create('div', { className: 'transaction-title', textContent: tx.titulo }));
-
-             const catName = tx.isTransfer ? `${tx.status === 'posted' ? 'Contabilizada' : 'Programada'} · ${tx.accountName}` : tx.tipo === 'income' ? `Ingreso${tx.clasificacion ? ` (${tx.clasificacion})` : ''}` : (tx.tipo === 'refund' ? 'Reembolso' : (cat ? cat.nombre : 'Sin categoría'));
-            info.appendChild(create('div', { className: 'transaction-category', textContent: catName }));
-
-            const sign = tx.tipo === 'expense' ? '-' : '+';
-            const amountClass = tx.tipo;
-            const displayedAmount = tx.isTransfer
-              ? `${formatearMoneda(tx.monto, tx.fromCurrency)} → ${formatearMoneda(tx.receivedAmount, tx.toCurrency)}`
-              : `${sign}${formatearMoneda(tx.monto, tx.currencyCode || 'EUR')}`;
-            const amount = create('div', {
-              className: `transaction-amount ${amountClass}`,
-              textContent: displayedAmount
-            });
-            this.markSensitive(amount);
-
-            item.appendChild(icon);
-            item.appendChild(info);
-            item.appendChild(amount);
-
-            item.style.cursor = 'pointer';
-            on(item, 'click', () => this.showTransactionOptions(tx, catMap));
-            on(item, 'keydown', event => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                this.showTransactionOptions(tx, catMap);
-              }
-            });
-
-            txSection.appendChild(item);
-          });
-        });
-      }
-
-      transactionPane.appendChild(txSection);
-    } else {
-      transactionPane.appendChild(create('div', {
-        className: 'empty-state',
-        innerHTML: '<div class="empty-state-icon">📊</div><p class="empty-state-text">No hay transacciones este mes</p>'
-      }));
-    }
-
-    const fab = create('button', {
-      className: 'fab',
-      textContent: '+',
-      title: 'Agregar transacción'
-    });
-    on(fab, 'click', () => TransactionForm.show(
-      () => this.render({ month: this.currentMonth })
-    ));
-    content.appendChild(fab);
-  },
-
-  renderDesktopContent(content, summary, transactions, categories, options) {
-    this.chartResizeObserver?.disconnect();
-    this.favorite = this.readDesktopFavorite();
-    content.innerHTML = '';
-    content.appendChild(create('h1', { className: 'visually-hidden', textContent: 'Inicio' }));
-
-    let hidden = localStorage.getItem('pate_hide_income') === 'true';
-    const values = {
-      ingresos: this.metricCurrencyRows(summary, 'income', summary.ingresos),
-      gastos: this.metricCurrencyRows(summary, 'expenses', summary.gastosNetos),
-      ahorro: this.metricCurrencyRows(summary, 'savings', summary.ahorro)
-    };
-
-    const statsRow = create('div', { className: 'stats-row desktop-home-stats home-stats', 'aria-label': 'Resumen del mes' });
-    this.desktopStatsRow = statsRow;
-    const descriptors = [
-      { id: 'ingresos', label: 'Ingresos', color: 'var(--income-color)' },
-      { id: 'gastos', label: 'Gastos', color: 'var(--expense-color)' },
-      { id: 'ahorro', label: 'Ahorro', color: summary.ahorro > 0 ? 'var(--success)' : summary.ahorro < 0 ? 'var(--danger)' : 'var(--text-primary)' }
-    ];
-
-    this.renderDesktopStats(statsRow, descriptors, values, hidden);
-    content.appendChild(statsRow);
-    content.appendChild(this.renderAccountCards(options.accounts || []));
-
-    const controls = create('div', { className: 'desktop-home-controls', 'aria-label': 'Controles de inicio' });
-    const controlActions = create('div', { className: 'desktop-control-actions' });
-    const newTransaction = create('button', {
-      className: 'btn btn-primary desktop-new-transaction',
-      type: 'button',
-      innerHTML: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg><span>Nueva transacción</span>'
-    });
-    on(newTransaction, 'click', () => TransactionForm.show(() => this.render({ month: this.currentMonth })));
-    controlActions.appendChild(newTransaction);
-
-    const eyeOpen = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
-    const eyeClosed = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
-    const eyeButton = create('button', {
-      className: 'eye-toggle-btn desktop-eye-toggle',
-      type: 'button',
-      innerHTML: hidden ? eyeClosed : eyeOpen,
-      title: hidden ? 'Mostrar métricas principales' : 'Ocultar métricas principales',
-      'aria-label': hidden ? 'Métricas principales ocultas' : 'Métricas principales visibles',
-      'aria-pressed': String(hidden)
-    });
-    on(eyeButton, 'click', () => {
-      const shouldHide = localStorage.getItem('pate_hide_income') !== 'true';
-      this.applyPrivacy(shouldHide);
-      hidden = shouldHide;
-      eyeButton.innerHTML = shouldHide ? eyeClosed : eyeOpen;
-      eyeButton.title = shouldHide ? 'Mostrar métricas principales' : 'Ocultar métricas principales';
-      eyeButton.setAttribute('aria-label', shouldHide ? 'Métricas principales ocultas' : 'Métricas principales visibles');
-      eyeButton.setAttribute('aria-pressed', String(shouldHide));
-      this.renderDesktopStats(statsRow, descriptors, values, shouldHide);
-      this.renderFavoriteSlot();
-    });
-    controlActions.appendChild(eyeButton);
-
-    const filterButton = create('button', {
-      className: `btn btn-sm btn-ghost btn-filter desktop-filter-btn${this.hasActiveFilters() ? ' active' : ''}`,
-      type: 'button',
-      textContent: 'Filtro',
-      'aria-pressed': String(this.hasActiveFilters())
-    });
-    on(filterButton, 'click', () => this.showFilterModal(categories, transactions));
-    controlActions.appendChild(filterButton);
-
-    const monthSelector = createMonthSelector(this.currentMonth, (newMonth) => {
-      this.currentMonth = newMonth;
-      Router.navigate(`/home?month=${newMonth}`);
-    }, { allowFuture: true, formatMonthLabel });
-    monthSelector.classList.add('desktop-month-selector');
-    monthSelector.setAttribute('aria-label', 'Seleccionar mes');
-    monthSelector.querySelectorAll('button')[0].setAttribute('aria-label', 'Mes anterior');
-    monthSelector.querySelectorAll('button')[1].setAttribute('aria-label', 'Mes siguiente');
-    controls.appendChild(controlActions);
-    controls.appendChild(monthSelector);
-    content.appendChild(controls);
-
-    const workspace = create('div', { className: 'desktop-home-workspace' });
-    const transactionsPanel = create('section', { className: 'desktop-home-transactions', 'aria-label': 'Transacciones' });
-    const transactionHeading = create('h2', { className: 'page-title desktop-home-title', textContent: 'Transacciones' });
-    transactionsPanel.appendChild(transactionHeading);
-    const transactionList = create('div', { className: 'desktop-home-transaction-scroll' });
-    this.renderDesktopTransactions(transactionList, transactions, categories);
-    transactionsPanel.appendChild(transactionList);
-
-    const analyticsPanel = create('section', { className: 'desktop-home-analytics', 'aria-label': 'Analítica' });
-    analyticsPanel.appendChild(create('h2', { className: 'page-title desktop-analytics-title', textContent: 'Analítica' }));
-    const tabList = create('div', { className: 'desktop-analytics-tabs', role: 'tablist', 'aria-label': 'Secciones de analítica' });
-    const analyticsContent = create('div', { className: 'desktop-home-analytics-scroll' });
-    this.desktopAnalyticsRoot = analyticsContent;
-    const tabDefinitions = [
-      { id: 'resumen', label: 'Resumen' },
-      { id: 'categorias', label: 'Categorías' },
-      { id: 'evolucion', label: 'Evolución' },
-      { id: 'metas', label: 'Metas' }
-    ];
-    const tabPanels = {};
-    const tabButtons = {};
-    tabDefinitions.forEach(tab => {
-      const button = create('button', {
-        className: 'desktop-analytics-tab',
-        type: 'button',
-        id: `home-analytics-tab-${tab.id}`,
-        role: 'tab',
-        textContent: tab.label,
-        'aria-controls': `home-analytics-panel-${tab.id}`,
-        'aria-selected': String(this.activeAnalyticsTab === tab.id),
-        tabindex: this.activeAnalyticsTab === tab.id ? '0' : '-1'
-      });
-      const panel = create('div', {
-        className: 'desktop-analytics-tab-panel',
-        id: `home-analytics-panel-${tab.id}`,
-        role: 'tabpanel',
-        'aria-labelledby': button.id,
-        tabindex: '0'
-      });
-      panel.hidden = this.activeAnalyticsTab !== tab.id;
-      on(button, 'click', () => this.activateAnalyticsTab(tab.id, tabButtons, tabPanels, summary));
-      on(button, 'keydown', event => this.handleAnalyticsTabKeydown(event, tabDefinitions, tabButtons));
-      tabButtons[tab.id] = button;
-      tabPanels[tab.id] = panel;
-      tabList.appendChild(button);
-      analyticsContent.appendChild(panel);
-    });
-
-    const summaryContent = create('div');
-    SummaryPage.renderContent(summaryContent, summary, options.goals || [], options.burnRate, {
-      hideMonthNav: true,
-      suppressStats: true,
-      desktopTabs: true,
-      categoryDisclosure: true
-    });
-    if (summary.porCategoria.length || summary.ingresos > 0 || summary.gastosNetos > 0 || summary.reembolsos > 0) {
-      const monthOverview = EstadisticasPage.renderMonthOverviewInto(summaryContent, summary);
-      monthOverview.dataset.analyticsGroup = 'resumen';
-    }
-    const hasSummaryContent = summaryContent.childNodes.length > 0;
-    Array.from(summaryContent.childNodes).forEach(node => {
-      const group = node.dataset?.analyticsGroup || 'resumen';
-      (tabPanels[group] || tabPanels.resumen).appendChild(node);
-    });
-    this.refreshFavoriteSources(analyticsContent);
-    this.renderFavoriteSlot();
-    requestAnimationFrame(() => this.renderFavoriteSlot());
-
-    const trendsPeriod = create('div', { className: 'desktop-trends-period', role: 'group', 'aria-label': 'Período de evolución' });
-    const trendsContent = create('div', { className: 'desktop-trends-content' });
-    tabPanels.evolucion.appendChild(trendsPeriod);
-    tabPanels.evolucion.appendChild(trendsContent);
-    this.buildDesktopTrendsPeriod(trendsPeriod, trendsContent);
-
-    if (!options.goals?.length) {
-      tabPanels.metas.appendChild(create('p', { className: 'desktop-analytics-empty', textContent: 'No hay metas configuradas para este período.' }));
-    }
-    if (!hasSummaryContent) {
-      tabPanels.resumen.appendChild(create('p', { className: 'desktop-analytics-empty', textContent: 'No hay datos de resumen para este período.' }));
-    }
-
-    analyticsPanel.appendChild(tabList);
-    analyticsPanel.appendChild(analyticsContent);
-    workspace.appendChild(transactionsPanel);
-    workspace.appendChild(analyticsPanel);
-    content.appendChild(workspace);
-    this.chartResizeObserver = new ResizeObserver(() => {
-      requestAnimationFrame(() => {
-        Charts.redraw(tabPanels[this.activeAnalyticsTab]);
-        Charts.redraw(statsRow);
-      });
-    });
-    this.chartResizeObserver.observe(analyticsPanel);
-    requestAnimationFrame(() => Charts.redraw(tabPanels[this.activeAnalyticsTab]));
-  },
-
-  renderDesktopStats(container, descriptors, values, hidden) {
-    container.replaceChildren();
-    const metricIcons = {
-      ingresos: '<path d="M12 19V5M5 12l7-7 7 7"/>',
-      gastos: '<path d="M12 5v14m-7-7 7 7 7-7"/>',
-      ahorro: '<circle cx="12" cy="12" r="9"/><path d="M15 9.5c0-1.1-1.3-2-3-2s-3 .9-3 2 1.3 2 3 2 3 .9 3 2-1.3 2-3 2-3-.9-3-2M12 6v12"/>'
-    };
-    descriptors.forEach(({ id, label, color }) => {
-      const card = create('article', { className: `stat-card desktop-stat-card desktop-stat-${id}` });
-      const labelRow = create('div', { className: 'desktop-stat-label-row' });
-      const heading = create('span', { className: 'desktop-stat-heading' });
-      heading.appendChild(create('span', {
-        className: 'desktop-stat-icon',
-        dataset: { metricIcon: id },
-        'aria-hidden': 'true',
-        style: { color },
-        innerHTML: `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${metricIcons[id]}</svg>`
-      }));
-      heading.appendChild(create('div', { className: 'stat-label', textContent: label }));
-      labelRow.appendChild(heading);
-      card.appendChild(labelRow);
-      const value = create('div', { className: `stat-value${hidden ? ' income-blurred' : ''}` });
-      value.style.color = color;
-      if (hidden) value.textContent = '••••••';
-      else this.fillStatValue(value, values[id]);
-      card.appendChild(value);
-      container.appendChild(card);
-    });
-    this.observeStatRow(container);
-    requestAnimationFrame(() => this.fitStatValues(container));
-  },
-
-  readDesktopFavorite() {
-    const storageKey = 'pate_home_favorite';
-    const saved = localStorage.getItem(storageKey);
-    if (!saved) return null;
-    try {
-      const favorite = JSON.parse(saved);
-      if (favorite?.type === 'category-breakdown' || favorite?.key === 'category-breakdown') {
-        localStorage.removeItem(storageKey);
-        return null;
-      }
-      if (favorite?.type && favorite?.key) return favorite;
-    } catch {
-      // Legacy metric-only favorites are intentionally discarded.
-    }
-    localStorage.removeItem(storageKey);
-    return null;
-  },
-
-  refreshFavoriteSources(root) {
-    if (!root) return;
-    root.querySelectorAll('[data-favorite-type][data-favorite-key]').forEach(source => {
-      source.classList.add('desktop-favorite-source');
-      const label = source.dataset.favoriteLabel || source.querySelector('.chart-title, .goal-progress-label, summary, h3')?.textContent?.trim() || 'Analítica';
-      source.dataset.favoriteLabel = label;
-      let button = source.querySelector(':scope > .analytics-favorite-toggle');
-      if (!button) {
-        button = create('button', { className: 'analytics-favorite-toggle', type: 'button' });
-        on(button, 'click', () => this.toggleDesktopFavorite(source, button));
-        source.appendChild(button);
-      }
-      this.updateFavoriteToggle(source, button);
-    });
-  },
-
-  updateFavoriteToggle(source, button) {
-    const selected = this.favorite?.type === source.dataset.favoriteType
-      && this.favorite?.key === source.dataset.favoriteKey;
-    const label = source.dataset.favoriteLabel || 'Analítica';
-    button.classList.toggle('selected', selected);
-    button.textContent = selected ? '★' : '☆';
-    button.setAttribute('aria-label', selected ? `Quitar ${label} de favoritos` : `Marcar ${label} como favorito`);
-    button.setAttribute('title', selected ? `Quitar ${label} de favoritos` : `Marcar ${label} como favorito`);
-    button.setAttribute('aria-pressed', String(selected));
-  },
-
-  toggleDesktopFavorite(source, button) {
-    const selected = this.favorite?.type === source.dataset.favoriteType
-      && this.favorite?.key === source.dataset.favoriteKey;
-    this.favorite = selected ? null : {
-      type: source.dataset.favoriteType,
-      key: source.dataset.favoriteKey,
-      label: source.dataset.favoriteLabel
-    };
-    if (this.favorite) localStorage.setItem('pate_home_favorite', JSON.stringify(this.favorite));
-    else localStorage.removeItem('pate_home_favorite');
-    this.refreshFavoriteSources(this.desktopAnalyticsRoot);
-    this.renderFavoriteSlot();
-    button.focus();
-  },
-
-  renderFavoriteSlot() {
-    if (!this.desktopStatsRow) return;
-    this.desktopStatsRow.querySelector('.desktop-favorite-card')?.remove();
-    if (!this.favorite) return;
-
-    const source = Array.from(this.desktopAnalyticsRoot?.querySelectorAll('[data-favorite-type][data-favorite-key]') || [])
-      .find(node => node.dataset.favoriteType === this.favorite.type && node.dataset.favoriteKey === this.favorite.key);
-    const favoriteCard = source ? source.cloneNode(true) : create('article', { className: 'desktop-favorite-card desktop-favorite-replica' });
-    favoriteCard.classList.add('desktop-favorite-card', 'desktop-favorite-replica');
-    favoriteCard.classList.remove('desktop-favorite-source');
-    favoriteCard.setAttribute('aria-label', `Favorito: ${this.favorite.label || 'Analítica'}`);
-    favoriteCard.setAttribute('tabindex', '0');
-    favoriteCard.querySelectorAll('.analytics-favorite-toggle, .chart-tooltip').forEach(node => node.remove());
-    favoriteCard.querySelectorAll('.chart-title').forEach(node => node.remove());
-
-    const favoriteLayouts = {
-      'category-chart': 'donut',
-      'expense-split': 'donut',
-      'income-split': 'donut',
-      'trend-savings': 'line',
-      'trend-category': 'line',
-      'trend-income-ab': 'line',
-      'month-overview': 'bar',
-      'trend-iva': 'bar',
-      'burn-rate': 'burn-rate'
-    };
-    const layout = favoriteLayouts[this.favorite.type];
-    if (layout) favoriteCard.classList.add(`desktop-favorite-${layout}`);
-
-    favoriteCard.querySelectorAll('canvas').forEach(canvas => {
-      canvas.parentElement?.classList.add('desktop-favorite-chart-wrap');
-    });
-
-    const legend = Array.from(favoriteCard.children).find(child =>
-      child.matches('.fv-legend, .burn-legend') || child.querySelector('.category-badge')
-    );
-    if (legend) {
-      legend.classList.add('desktop-favorite-legend');
-      const entries = Array.from(legend.children);
-      const visibleEntryLimit = 2;
-      if (entries.length > visibleEntryLimit) {
-        entries.slice(visibleEntryLimit).forEach(entry => entry.remove());
-        legend.appendChild(create('span', {
-          className: 'desktop-favorite-legend-more',
-          textContent: `+${entries.length - visibleEntryLimit} más`,
-          title: 'Explora el gráfico con el teclado para ver todos los valores',
-          'aria-label': 'Explora el gráfico con el teclado para ver todos los valores'
-        }));
-      }
-    }
-
-    if (this.favorite.type === 'month-overview' && legend) {
-      Array.from(favoriteCard.children)
-        .filter(child => child !== legend && child.classList.contains('category-badge'))
-        .forEach(child => child.remove());
-    }
-
-    if (favoriteCard.classList.contains('goal-progress-card')) {
-      favoriteCard.classList.add('desktop-favorite-goal');
-    }
-    favoriteCard.querySelector('.goal-progress-label')?.setAttribute('aria-hidden', 'true');
-    favoriteCard.prepend(create('div', {
-      className: 'desktop-favorite-replica-heading',
-      textContent: `Favorito · ${this.favorite.label || 'Analítica'}`
-    }));
-    this.desktopStatsRow.appendChild(favoriteCard);
-
-    if (source) {
-      const sourceCanvases = source.querySelectorAll('canvas');
-      const replicaCanvases = favoriteCard.querySelectorAll('canvas');
-      sourceCanvases.forEach((canvas, index) => Charts.copyCanvas(canvas, replicaCanvases[index]));
-      if (sourceCanvases.length && Array.from(sourceCanvases).some(canvas => !canvas.__chartRender)) {
-        requestAnimationFrame(() => {
-          if (this.favorite?.type === source.dataset.favoriteType && this.favorite?.key === source.dataset.favoriteKey) {
-            this.renderFavoriteSlot();
-          }
-        });
-      }
-    } else {
-      favoriteCard.appendChild(create('p', { className: 'desktop-favorite-unavailable', textContent: 'Este análisis no tiene datos en el período actual.' }));
-    }
-  },
-
-  renderDesktopTransactions(container, transactions, categories) {
-    const catMap = Object.fromEntries(categories.map(category => [category.id, category]));
-    const filtered = this.applyFilters(transactions);
-    if (!filtered.length) {
-      container.appendChild(create('div', {
-        className: 'empty-state desktop-transactions-empty',
-        textContent: this.hasActiveFilters() ? 'No hay transacciones con estos filtros.' : 'No hay transacciones este mes.'
-      }));
-      return;
-    }
-
-    groupTransactionsByDate(filtered).forEach(group => {
-      container.appendChild(create('div', { className: 'day-header', textContent: formatFechaLarga(group.fecha) }));
-      group.items.forEach(tx => {
-        const category = catMap[tx.categoryId];
-        const colors = { expense: 'var(--expense-color)', income: 'var(--income-color)', refund: 'var(--refund-color)', transfer: 'var(--accent)' };
-        const labels = { expense: 'Gasto', income: 'Ingreso', refund: 'Reembolso', transfer: 'Transferencia' };
-        const iconMarkup = tx.tipo === 'expense'
-          ? '<path d="M12 5v14M19 12l-7 7-7-7"/>'
-          : tx.tipo === 'income'
-            ? '<path d="M12 19V5M5 12l7-7 7 7"/>'
-          : tx.tipo === 'refund'
-            ? '<path d="M9 14l-4-4 4-4M5 10h9a5 5 0 010 10h-2"/>'
-            : '<path d="M4 7h15m0 0-4-4m4 4-4 4M20 17H5m0 0 4-4m-4 4 4 4"/>';
-        const publicLabel = `${labels[tx.tipo]}: ${tx.titulo}, ${tx.isTransfer ? `${formatearMoneda(tx.monto, tx.fromCurrency)} a ${formatearMoneda(tx.receivedAmount, tx.toCurrency)}` : formatearMoneda(tx.monto, tx.currencyCode || 'EUR')}. Abrir acciones`;
-        const privateLabel = `${labels[tx.tipo]}: ${tx.titulo}, importe oculto. Abrir acciones`;
-        const item = create('div', {
-          className: 'transaction-item desktop-transaction-item',
-          role: 'button',
-          tabindex: '0',
-          'aria-label': localStorage.getItem('pate_hide_income') === 'true' ? privateLabel : publicLabel
-        });
-        item.dataset.publicAriaLabel = publicLabel;
-        item.dataset.privateAriaLabel = privateLabel;
-        if (typeof tx.comments === 'string' && tx.comments.length > 0) {
-          item.title = `Comentarios: ${tx.comments}`;
-        }
-        const icon = create('span', {
-          className: 'transaction-icon desktop-transaction-icon',
-          style: { background: `color-mix(in srgb, ${colors[tx.tipo]} 14%, transparent)`, color: colors[tx.tipo] },
-          innerHTML: `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${iconMarkup}</svg>`
-        });
-        const info = create('span', { className: 'transaction-info' });
-        info.appendChild(create('span', { className: 'transaction-title', textContent: tx.titulo }));
-        const categoryName = tx.isTransfer ? `${tx.status === 'posted' ? 'Contabilizada' : 'Programada'} · ${tx.accountName}` : tx.tipo === 'income'
-          ? `Ingreso${tx.clasificacion ? ` (${tx.clasificacion})` : ''}`
-          : tx.tipo === 'refund' ? 'Reembolso' : (category ? category.nombre : 'Sin categoría');
-        info.appendChild(create('span', { className: 'transaction-category', textContent: `${categoryName}${tx.isRecurringInstance ? (tx.occurrenceStatus === 'posted' ? ' · Contabilizada' : tx.occurrenceStatus === 'skipped' ? ' · Omitida' : ' · Programada') : ''}` }));
-        const amount = create('span', {
-          className: `transaction-amount ${tx.tipo}`,
-          textContent: tx.isTransfer
-            ? `${formatearMoneda(tx.monto, tx.fromCurrency)} → ${formatearMoneda(tx.receivedAmount, tx.toCurrency)}`
-            : `${tx.tipo === 'expense' ? '−' : '+'}${formatearMoneda(tx.monto, tx.currencyCode || 'EUR')}`
-        });
-        this.markSensitive(amount);
-        item.appendChild(icon);
-        item.appendChild(info);
-        item.appendChild(amount);
-        const openOptions = () => this.showTransactionOptions(tx, catMap);
-        on(item, 'click', openOptions);
-        on(item, 'keydown', event => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            openOptions();
-          }
-        });
-        container.appendChild(item);
-      });
-    });
-  },
-
-  activateAnalyticsTab(tabId, buttons, panels, summary) {
-    this.activeAnalyticsTab = tabId;
-    Object.entries(buttons).forEach(([id, button]) => {
-      const selected = id === tabId;
-      button.setAttribute('aria-selected', String(selected));
-      button.tabIndex = selected ? 0 : -1;
-      panels[id].hidden = !selected;
-    });
-    if (tabId === 'evolucion') this.loadDesktopTrends(panels.evolucion.querySelector('.desktop-trends-content'));
-    requestAnimationFrame(() => Charts.redraw(panels[tabId]));
-  },
-
-  handleAnalyticsTabKeydown(event, tabs, buttons) {
-    const current = tabs.findIndex(tab => buttons[tab.id] === event.currentTarget);
-    let next = current;
-    if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
-    else if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
-    else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = tabs.length - 1;
-    else return;
-    event.preventDefault();
-    buttons[tabs[next].id].focus();
-    buttons[tabs[next].id].click();
-  },
-
-  buildDesktopTrendsPeriod(container, target) {
-    container.replaceChildren();
-    ['3m', '6m', '12m'].forEach(period => {
-      const labels = { '3m': '3 meses', '6m': '6 meses', '12m': '12 meses' };
-      const button = create('button', {
-        className: `period-btn${EstadisticasPage.period === period ? ' active' : ''}`,
-        type: 'button',
-        textContent: labels[period],
-        'aria-pressed': String(EstadisticasPage.period === period)
-      });
-      on(button, 'click', () => {
-        if (EstadisticasPage.period === period) return;
-        EstadisticasPage.period = period;
-        this.buildDesktopTrendsPeriod(container, target);
-        this.loadDesktopTrends(target);
-      });
-      container.appendChild(button);
-    });
-    if (this.activeAnalyticsTab === 'evolucion') this.loadDesktopTrends(target);
-  },
-
-  async loadDesktopTrends(target) {
-    const period = EstadisticasPage.period;
-    const count = period === '3m' ? 3 : period === '12m' ? 12 : 6;
-    const fromMonth = addMonths(this.currentMonth, -(count - 1));
-    const cacheKey = `${this.currentMonth}:${period}`;
-    if (this._desktopTrendsCache?.key === cacheKey) {
-      EstadisticasPage.renderTrendsInto(target, this._desktopTrendsCache.data);
-      this.refreshFavoriteSources(target);
-      this.renderFavoriteSlot();
-      requestAnimationFrame(() => {
-        this.renderFavoriteSlot();
-        Charts.redraw(target);
-        Charts.redraw(this.desktopStatsRow);
-      });
-      return;
-    }
-
-    target.replaceChildren(create('div', { className: 'loading', textContent: 'Cargando evolución…' }));
-    try {
-      const trends = await API.trends.get(fromMonth, this.currentMonth, null);
-      if (this.activeAnalyticsTab !== 'evolucion' || this.currentMonth !== cacheKey.split(':')[0] || EstadisticasPage.period !== period) return;
-      this._desktopTrendsCache = { key: cacheKey, data: trends };
-      EstadisticasPage.renderTrendsInto(target, trends);
-      this.refreshFavoriteSources(target);
-      this.renderFavoriteSlot();
-      requestAnimationFrame(() => {
-        this.renderFavoriteSlot();
-        Charts.redraw(target);
-        Charts.redraw(this.desktopStatsRow);
-      });
-    } catch (error) {
-      target.replaceChildren(create('div', { className: 'empty-state', textContent: `No se pudo cargar la evolución: ${error.message}` }));
-    }
-  },
-
-  createStat(label, rows, color) {
-    const card = create('div', { className: 'stat-card' });
-    card.appendChild(create('div', { className: 'stat-label', textContent: label }));
-    const val = create('div', { className: 'stat-value' });
-    val.style.color = color;
-    this.fillStatValue(val, rows);
-    card.appendChild(val);
-    return card;
-  },
-
-  // Builds the per-currency rows shown inside a metric card. Currencies with a
-  // zero value are omitted, so a card only lists the currencies that actually
-  // contribute to that metric. The active currency always comes first.
-  metricCurrencyRows(summary, metric, fallback = 0) {
-    const active = summary?.activeCurrency || localStorage.getItem('pate_app_currency') || 'EUR';
-    const totals = Array.isArray(summary?.currencyTotals) ? summary.currencyTotals : [];
-    const amountFor = total => {
-      if (metric === 'expenses') return (total.expenses || 0) - (total.refunds || 0);
-      if (metric === 'savings') {
-        return Number.isFinite(total.savings)
-          ? total.savings
-          : (total.income || 0) - ((total.expenses || 0) - (total.refunds || 0));
-      }
-      return total.income || 0;
-    };
-    let rows = totals
-      .filter(total => total && total.currency)
-      .map(total => ({ currency: total.currency, amount: amountFor(total) }))
-      .filter(row => Number.isFinite(row.amount));
-    const nonZero = rows.filter(row => Math.abs(row.amount) >= 0.005);
-    if (nonZero.length) {
-      rows = nonZero;
-    } else {
-      const activeRow = rows.find(row => row.currency === active);
-      rows = activeRow ? [activeRow] : rows;
-    }
-    if (!rows.length) rows = [{ currency: active, amount: Number(fallback) || 0 }];
-    return rows.sort((a, b) => {
-      if (a.currency === active) return -1;
-      if (b.currency === active) return 1;
-      return a.currency.localeCompare(b.currency);
-    }).map(row => ({
-      ...row,
-      positivePrefix: metric === 'savings' && rows.length === 1 && row.amount > 0
-    }));
-  },
-
-  fillStatValue(element, rows) {
-    const list = Array.isArray(rows) && rows.length ? rows : [];
-    element.replaceChildren();
-    element.classList.toggle('stat-value-multi', list.length > 1);
-    list.forEach((row, index) => {
-      if (index > 0) element.appendChild(create('span', { className: 'stat-currency-sep', 'aria-hidden': 'true', textContent: '/' }));
-      element.appendChild(create('span', {
-        className: 'stat-currency-amount',
-        textContent: `${row.positivePrefix ? '+' : ''}${formatearMonedaConCodigo(row.amount, row.currency)}`
-      }));
-    });
-  },
-
-  // Shrinks the metric value until it fits the card width. The base size is
-  // read from CSS every time so viewport or layout changes can restore it.
-  fitStatValues(row) {
-    if (!row) return;
-    $$('.stat-value', row).forEach(value => {
-      value.classList.remove('stat-value-wrapped');
-      value.style.fontSize = '';
-      const base = parseFloat(getComputedStyle(value).fontSize);
-      if (!Number.isFinite(base) || base <= 0) return;
-      const available = value.clientWidth;
-      if (!available) return;
-      let size = base;
-      value.style.fontSize = `${size}px`;
-      let guard = 0;
-      while (size > 9 && value.scrollWidth > available + 1 && guard < 120) {
-        size = Math.max(9, size - 0.5);
-        value.style.fontSize = `${size}px`;
-        guard += 1;
-      }
-      if (value.scrollWidth > available + 1) value.classList.add('stat-value-wrapped');
-    });
-  },
-
-  observeStatRow(row) {
-    if (!row || typeof ResizeObserver === 'undefined') return;
-    if (!this.statFitObserver) {
-      this.statFitObserver = new ResizeObserver(entries => {
-        entries.forEach(entry => this.fitStatValues(entry.target));
-      });
-    }
-    this.statFitObserver.observe(row);
-  },
-
-  renderAccountCards(accounts) {
-    const section = create('section', { className: 'home-accounts', 'aria-label': 'Cuentas y saldos' });
-    const heading = create('div', { className: 'account-card-heading' });
-    heading.appendChild(create('h2', { textContent: 'Cuentas', style: { fontSize: 'var(--font-md)', margin: 0 } }));
-    const privacyButton = create('button', {
-      className: 'btn btn-sm btn-ghost account-privacy-toggle', type: 'button',
-      textContent: localStorage.getItem('pate_hide_income') === 'true' ? 'Mostrar importes' : 'Ocultar importes',
-      'aria-pressed': String(localStorage.getItem('pate_hide_income') === 'true'),
-      'aria-label': localStorage.getItem('pate_hide_income') === 'true' ? 'Importes ocultos' : 'Importes visibles'
-    });
-    on(privacyButton, 'click', () => {
-      const hidden = localStorage.getItem('pate_hide_income') !== 'true';
-      this.applyPrivacy(hidden);
-      privacyButton.textContent = hidden ? 'Mostrar importes' : 'Ocultar importes';
-      privacyButton.setAttribute('aria-pressed', String(hidden));
-      privacyButton.setAttribute('aria-label', hidden ? 'Importes ocultos' : 'Importes visibles');
-    });
-    heading.appendChild(privacyButton);
-    section.appendChild(heading);
-    const grid = create('div', {
-      className: `account-card-grid${accounts.length === 1 ? ' is-single' : accounts.length === 2 ? ' is-duo' : ''}`
-    });
-    accounts.forEach(account => {
-      const card = create('article', { className: `account-card account-card-${account.presentation || 'default'}` });
-      const cardHeader = create('div', { className: 'account-card-heading' });
-      cardHeader.appendChild(create('span', { className: 'account-card-name', textContent: `${account.nombre}${account.primary ? ' · Principal' : ''}` }));
-      cardHeader.appendChild(create('span', { className: 'account-card-currency', textContent: account.currency }));
-      card.appendChild(cardHeader);
-      const balance = create('p', { className: 'account-card-balance sensitive-value' });
-      if (account.balanceStatus === 'verified') {
-        this.markSensitive(balance, formatearMoneda(account.balance, account.currency));
-      } else {
-        this.markSensitive(balance, '—');
-        balance.title = 'Saldo sin conciliar';
-      }
-      card.appendChild(balance);
-      const open = create('button', { className: 'btn btn-sm btn-ghost', type: 'button', textContent: 'Ver cuenta' });
-      on(open, 'click', () => Router.navigate('/settings?section=accounts'));
-      card.appendChild(open);
-      grid.appendChild(card);
-    });
-    section.appendChild(grid);
-    return section;
-  },
-
-  markSensitive(element, value = element.textContent) {
-    element.classList.add('sensitive-value');
-    element.dataset.publicValue = value;
-    element.textContent = localStorage.getItem('pate_hide_income') === 'true' ? '••••••' : value;
-  },
-
-  applyPrivacy(hidden) {
-    localStorage.setItem('pate_hide_income', String(hidden));
-    $$('[data-public-value]').forEach(element => {
-      element.textContent = hidden ? '••••••' : element.dataset.publicValue;
-    });
-    $$('[data-private-aria-label]').forEach(element => {
-      element.setAttribute('aria-label', hidden ? element.dataset.privateAriaLabel : element.dataset.publicAriaLabel);
-    });
-    $$('.stat-value').forEach(value => value.classList.toggle('income-blurred', hidden));
-  },
-
-  showTransactionOptions(tx, catMap) {
-    if (tx.isTransfer) return this.showTransferDetails(tx);
-    const footer = create('div', { style: { display: 'flex', gap: '8px' } });
-    footer.appendChild(create('button', {
-      className: 'btn btn-ghost',
-      textContent: 'Cancelar',
-      onClick: () => Modal.hide()
-    }));
-    if (tx.isRecurringInstance && tx.occurrenceStatus !== 'posted' && tx.occurrenceStatus !== 'skipped' && tx.fecha <= getToday()) {
-      footer.appendChild(create('button', {
-        className: 'btn btn-primary', type: 'button', textContent: 'Contabilizar ocurrencia',
-        onClick: async () => {
-          try {
-            await API.transactions.postOccurrence(tx.originalId, tx.fecha);
-            Modal.hide();
-            await this.render({ month: this.currentMonth });
-          } catch (error) { showToast(error.message, 'error'); }
-        }
-      }));
-    }
-    footer.appendChild(create('button', {
-      className: 'btn btn-primary',
-      textContent: 'Editar',
-      onClick: () => {
-        Modal.hide();
-        TransactionForm.show(() => this.render({ month: this.currentMonth }), tx);
-      }
-    }));
-    footer.appendChild(create('button', {
-      className: 'btn btn-danger',
-      textContent: tx.isRecurringInstance ? 'Omitir ocurrencia' : 'Eliminar',
-      disabled: tx.isRecurringInstance && tx.occurrenceStatus === 'posted'
-    }));
-
-    on(footer.lastChild, 'click', async () => {
-      try {
-        if (tx.isRecurringInstance) await API.transactions.skipOccurrence(tx.originalId, tx.fecha);
-        else await API.transactions.delete(tx.id);
-        Modal.hide();
-        showToast('Transacción eliminada');
-        this.render({ month: this.currentMonth });
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
-    });
-
-    const catName = tx.tipo === 'income' ? 'Ingreso' : (tx.tipo === 'refund' ? 'Reembolso' : (catMap[tx.categoryId]?.nombre || ''));
-    const details = create('div');
-    details.appendChild(create('p', {}, [create('strong', { textContent: tx.titulo })]));
-    const categoryDetails = create('p', {
-      style: { color: 'var(--text-secondary)', margin: '8px 0' }
-    });
-    categoryDetails.appendChild(document.createTextNode(catName));
-    if (tx.tipo === 'expense') {
-      categoryDetails.appendChild(document.createTextNode(' '));
-      categoryDetails.appendChild(create('span', {
-        textContent: tx.clasificacion === 'fijo' ? 'Fijo' : 'Variable',
-        style: { fontSize: 'var(--font-xs)', padding: '2px 6px', borderRadius: '10px', background: 'var(--bg-hover)', color: 'var(--text-muted)' }
-      }));
-    }
-    categoryDetails.appendChild(document.createTextNode(` - ${formatFechaCorta(tx.fecha)}`));
-    if (tx.accountName) categoryDetails.appendChild(document.createTextNode(` · ${tx.accountName} (${tx.currencyCode || 'EUR'})`));
-    details.appendChild(categoryDetails);
-    const amountDetail = create('p', {
-      textContent: `${tx.tipo === 'expense' ? '-' : '+'}${formatearMoneda(tx.monto, tx.currencyCode || 'EUR')}`,
-      style: { fontSize: 'var(--font-xl)', fontWeight: '700', color: `var(--${tx.tipo === 'expense' ? 'expense' : tx.tipo === 'income' ? 'income' : 'refund'}-color)` }
-    });
-    this.markSensitive(amountDetail);
-    details.appendChild(amountDetail);
-    if (typeof tx.comments === 'string' && tx.comments.length > 0) {
-      const comments = create('p', {
-        className: 'transaction-comments',
-        style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
-      });
-      comments.appendChild(create('strong', { textContent: 'Comentarios: ' }));
-      comments.appendChild(document.createTextNode(tx.comments));
-      details.appendChild(comments);
-    }
-    Modal.show('Transacción', details, { footer });
-  },
-
-  async showTransferDetails(tx) {
-    const details = create('div');
-    details.appendChild(create('p', { textContent: tx.accountName }));
-    details.appendChild(create('p', { textContent: `${tx.fecha} · ${tx.status === 'posted' ? 'Contabilizada' : 'Programada'}` }));
-    const value = create('p', { className: 'sensitive-value' });
-    this.markSensitive(value, `${formatearMoneda(tx.monto, tx.fromCurrency)} → ${formatearMoneda(tx.receivedAmount, tx.toCurrency)}`);
-    details.appendChild(value);
-    const totalDebit = create('p', { className: 'sensitive-value' });
-    this.markSensitive(totalDebit, `Débito total: ${formatearMoneda(tx.totalDebit, tx.fromCurrency)} · Tasa efectiva: ${formatearMoneda(tx.receivedAmount, tx.toCurrency)} por ${formatearMoneda(tx.monto, tx.fromCurrency)}`);
-    details.appendChild(totalDebit);
-    if (tx.feeAmount) {
-      const fee = create('p', { className: 'sensitive-value' });
-      this.markSensitive(fee, `Comisión: ${formatearMoneda(tx.feeAmount, tx.fromCurrency)}`);
-      details.appendChild(fee);
-    }
-    const footer = create('div', { style: { display: 'flex', gap: '8px' } });
-    footer.appendChild(create('button', { className: 'btn btn-ghost', type: 'button', textContent: 'Cerrar', onClick: () => Modal.hide() }));
-    const settingsButton = create('button', { className: 'btn btn-primary', type: 'button', textContent: 'Administrar transferencias' });
-    on(settingsButton, 'click', () => {
-      Modal.hide();
-      Router.navigate('/settings?section=accounts');
-    });
-    footer.appendChild(settingsButton);
-    Modal.show('Transferencia o conversión', details, { footer });
-  },
+  data: null,
 
   filters: {
     tipo: '',
@@ -1015,6 +14,941 @@ const HomePage = {
     fechaHasta: ''
   },
 
+  async render(params) {
+    const content = $('#page-content');
+    const month = params?.month || this.currentMonth || getCurrentMonth();
+    const monthChanged = month !== this.currentMonth;
+    this.currentMonth = month;
+    if (monthChanged && this.data) {
+      // A day filter belongs to the month it was picked in.
+      this.filters.fechaDesde = '';
+      this.filters.fechaHasta = '';
+    }
+    if (params?.tab) this.analyticsTab = params.tab;
+    if (params?.day && params.day.startsWith(month)) {
+      this.filters.fechaDesde = params.day;
+      this.filters.fechaHasta = params.day;
+      this.scrollToLedger = true;
+    }
+    if (!content.querySelector('.page-home')) content.innerHTML = this.skeleton();
+    const desktop = App.isDesktop();
+
+    try {
+      const [summary, transactions, categories, accounts, burnRate, trends] = await Promise.all([
+        API.summary.get(month),
+        API.transactions.list(month),
+        API.categories.list(),
+        API.accounts.list(),
+        desktop ? API.summary.burnRate(month, 1).catch(() => null) : null,
+        desktop ? API.trends.get(addMonths(month, -5), month).catch(() => null) : null
+      ]);
+      if (this.currentMonth !== month) return;
+      localStorage.setItem('pate_app_currency', summary.activeCurrency || 'EUR');
+      this.data = { summary, transactions, categories, accounts, burnRate, trends, desktop };
+      this.renderContent(content);
+      if (this.scrollToLedger) {
+        this.scrollToLedger = false;
+        requestAnimationFrame(() => $('#ledger-title')?.scrollIntoView({ block: 'start' }));
+      }
+    } catch (err) {
+      content.replaceChildren(this.errorState(err.message));
+    }
+  },
+
+  skeleton() {
+    return `<div class="page page-home is-loading" aria-busy="true">
+      <div class="page-head"><div class="skeleton skeleton-title"></div></div>
+      <div class="skeleton skeleton-hero"></div>
+      <div class="skeleton-row"><div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div></div>
+    </div>`;
+  },
+
+  errorState(message) {
+    const box = create('div', { className: 'page' });
+    const empty = create('div', { className: 'empty-state', role: 'alert' });
+    empty.innerHTML = `${icon('alert', 28)}<p class="empty-state-title">No se pudo cargar el inicio</p>`;
+    empty.appendChild(create('p', { className: 'empty-state-text', textContent: message }));
+    const retry = create('button', { className: 'btn btn-ghost', type: 'button', textContent: 'Reintentar' });
+    on(retry, 'click', () => this.render({ month: this.currentMonth }));
+    empty.appendChild(retry);
+    box.appendChild(empty);
+    return box;
+  },
+
+  renderContent(content) {
+    const { summary, transactions, categories, accounts } = this.data;
+    this.catMap = Object.fromEntries(categories.map(category => [category.id, category]));
+    const page = create('div', { className: 'page page-home' });
+
+    page.appendChild(this.renderHead());
+    page.appendChild(this.renderHero(summary, transactions));
+    page.appendChild(this.renderWallet(accounts));
+
+    const grid = create('div', { className: 'home-grid' });
+    const ledger = create('section', { className: 'ledger', 'aria-labelledby': 'ledger-title' });
+    this.ledgerRoot = ledger;
+    this.renderLedger(ledger, transactions, categories, accounts);
+    // Escritorio: ledger on the left, the month's analytics on the right.
+    // Móvil: Inicio is the ledger only; heatmap and goals live in Resumen.
+    if (this.data.desktop) {
+      grid.classList.add('is-split');
+      grid.append(ledger, this.renderAnalytics());
+    } else {
+      grid.append(ledger);
+    }
+    page.appendChild(grid);
+
+    Motion.swap(content, page);
+  },
+
+  renderHead() {
+    const head = create('header', { className: 'page-head is-centered' });
+    // Search on the left, privacy on the right: the month stays centered.
+    const lead = create('div', { className: 'page-head-lead' });
+    head.appendChild(lead);
+    const monthNav = createMonthSelector(this.currentMonth, newMonth => {
+      Router.navigate(`/home?month=${newMonth}`);
+    }, { allowFuture: true, titleTag: 'h1' });
+    head.appendChild(monthNav);
+    const actions = create('div', { className: 'page-actions' });
+    const search = create('button', { type: 'button', className: 'icon-btn only-compact', 'aria-label': 'Buscar o ir a', title: 'Buscar o ir a', innerHTML: icon('search', 20) });
+    on(search, 'click', () => Palette.open());
+    const hidden = Viz.isPrivate();
+    const privacy = create('button', {
+      type: 'button', className: 'icon-btn', 'aria-pressed': String(hidden),
+      'aria-label': hidden ? 'Mostrar importes' : 'Ocultar importes', title: hidden ? 'Mostrar importes' : 'Ocultar importes',
+      innerHTML: icon(hidden ? 'eyeOff' : 'eye', 20)
+    });
+    on(privacy, 'click', () => App.togglePrivacy());
+    lead.appendChild(search);
+    actions.append(privacy);
+    head.appendChild(actions);
+    return head;
+  },
+
+  // ---------------------------------------------------------------------------
+  // Hero: the month as a flow of money, with the net result rolling in.
+  monthName(month) {
+    const [year, m] = month.split('-').map(Number);
+    return new Date(year, m - 1).toLocaleDateString(localStorage.getItem('pate_locale') || 'es-AR', { month: 'long' });
+  },
+
+  money(value, currency) {
+    if (Viz.isPrivate()) return '••••••';
+    return Number.isInteger(Math.round(value * 100) / 100) ? Viz.moneyShort(value, currency) : formatearMoneda(value, currency);
+  },
+
+  countsForMonth(tx, currency) {
+    return !tx.isTransfer
+      && (!tx.isRecurringInstance || tx.occurrenceStatus === 'posted')
+      && (tx.currencyCode || currency) === currency;
+  },
+
+  buildFlow(summary, transactions) {
+    const currency = summary.activeCurrency || 'EUR';
+    const incomeShades = ['#4ECDC4', '#86E0D9', '#38A79F', '#B5EDE9'];
+    const coralShades = ['#FF6B6B', '#FF8A78', '#F4768C', '#FFA284', '#E86A7E', '#FFB59E'];
+    const byTitle = new Map();
+    transactions.filter(tx => tx.tipo === 'income' && this.countsForMonth(tx, currency)).forEach(tx => {
+      const key = (tx.titulo || 'Ingreso').trim();
+      byTitle.set(key, (byTitle.get(key) || 0) + tx.monto);
+    });
+    let incomes = [...byTitle.entries()].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+    if (incomes.length > 3) {
+      const rest = incomes.slice(2).reduce((sum, item) => sum + item.value, 0);
+      incomes = [...incomes.slice(0, 2), { label: 'Otros ingresos', value: rest }];
+    }
+    const listed = incomes.reduce((sum, item) => sum + item.value, 0);
+    if (summary.ingresos > 0 && !listed) incomes = [{ label: 'Ingresos', value: summary.ingresos }];
+    else if (summary.ingresos > 0 && Math.abs(listed - summary.ingresos) > 0.5) {
+      const factor = summary.ingresos / listed;
+      incomes = incomes.map(item => ({ ...item, value: item.value * factor }));
+    }
+    const sources = incomes.filter(item => item.value > 0).map((item, index) => ({ ...item, id: `in${index}`, color: incomeShades[index % incomeShades.length] }));
+    if (summary.reembolsos > 0) sources.push({ id: 'refunds', label: 'Reintegros', value: summary.reembolsos, color: '#FFE66D' });
+    if (summary.ahorro < 0) sources.push({ id: 'balance', label: 'De tus saldos', value: -summary.ahorro, color: '#8A90C9' });
+
+    const parents = summary.porCategoria.filter(cat => !cat.parentId && cat.gastos > 0).sort((a, b) => b.gastos - a.gastos);
+    const top = parents.slice(0, 5);
+    const rest = parents.slice(5).reduce((sum, cat) => sum + cat.gastos, 0);
+    const targets = top.map((cat, index) => ({ id: cat.categoryId, label: cat.nombre, value: cat.gastos, color: coralShades[index % coralShades.length] }));
+    if (rest > 0) targets.push({ id: 'others', label: 'Otros gastos', value: rest, color: '#C46A7E' });
+    if (!targets.length && summary.gastos > 0) targets.push({ id: 'spent', label: 'Gastos', value: summary.gastos, color: '#FF6B6B' });
+    if (summary.ahorro > 0) targets.push({ id: 'savings', label: 'Ahorro', value: summary.ahorro, color: '#4ECDC4' });
+    return { sources, targets, currency };
+  },
+
+  renderHero(summary, transactions) {
+    const currency = summary.activeCurrency || 'EUR';
+    const month = this.monthName(this.currentMonth);
+    const hero = create('section', { className: 'flow-hero', 'aria-label': `Flujo de ${month}` });
+    const figure = create('div', { className: 'flow-figure' });
+    const deficit = summary.ahorro < 0;
+    figure.appendChild(create('p', { className: 'flow-kicker', textContent: deficit ? `Déficit de ${month}` : `Ahorro neto de ${month}` }));
+    const amount = create('div', { className: `flow-amount${deficit ? ' is-negative' : summary.ahorro > 0 ? ' is-positive' : ''}` });
+    figure.appendChild(amount);
+    Viz.odometer(amount, summary.ahorro, currency, { animate: true, key: 'home-net' });
+
+    const income = summary.ingresos;
+    const spent = summary.gastosNetos;
+    let sentence = '';
+    if (income > 0 || spent > 0) {
+      sentence = `Entraron ${this.money(income, currency)} y salieron ${this.money(spent, currency)}.`;
+      if (income > 0 && !deficit) sentence += ` Te quedó el ${Math.round((summary.ahorro / income) * 100)} % de lo que entró.`;
+      if (deficit) sentence += ` Gastaste ${this.money(-summary.ahorro, currency)} más de lo que entró.`;
+    }
+    if (sentence) figure.appendChild(create('p', { className: 'flow-sentence', textContent: sentence }));
+
+    const metrics = create('dl', { className: 'flow-metrics' });
+    [
+      ['Ingresos', income, 'income'],
+      ['Gastos', summary.gastos, 'expense'],
+      ['Reintegros', summary.reembolsos, 'refund']
+    ].forEach(([label, value, kind]) => {
+      if (kind === 'refund' && !value) return;
+      const row = create('div', { className: `flow-metric is-${kind}` });
+      row.appendChild(create('dt', { textContent: label }));
+      row.appendChild(create('dd', { textContent: this.money(value, currency) }));
+      metrics.appendChild(row);
+    });
+    figure.appendChild(metrics);
+
+    const others = (summary.currencyTotals || []).filter(total => total.currency !== currency && (Math.abs(total.income) > 0.004 || Math.abs(total.expenses) > 0.004));
+    others.forEach(total => {
+      figure.appendChild(create('p', {
+        className: 'flow-foreign',
+        textContent: `En ${total.currency}: entraron ${this.money(total.income, total.currency)} y salieron ${this.money(total.expenses - total.refunds, total.currency)}.`
+      }));
+    });
+    hero.appendChild(figure);
+
+    const diagram = create('div', { className: 'flow-diagram' });
+    const flow = this.buildFlow(summary, transactions);
+    if (flow.sources.length && flow.targets.length) {
+      hero.appendChild(diagram);
+      Viz.sankey(diagram, flow);
+    } else {
+      hero.classList.add('is-empty');
+      const empty = create('div', { className: 'flow-empty' });
+      empty.innerHTML = `<svg viewBox="0 0 240 80" aria-hidden="true" class="flow-empty-art"><path d="M4 40 C80 40 80 14 236 14" /><path d="M4 40 C80 40 80 66 236 66" /><path d="M4 40 H236" /></svg>`;
+      empty.appendChild(create('p', { className: 'flow-empty-title', textContent: `Todavía no hay movimientos en ${month}` }));
+      empty.appendChild(create('p', { className: 'flow-empty-text', textContent: 'Registrá un ingreso o un gasto y vas a ver cómo se reparte tu dinero.' }));
+      const add = create('button', { type: 'button', className: 'btn btn-primary', innerHTML: `${icon('plus', 18)}<span>Nueva transacción</span>` });
+      on(add, 'click', () => App.newTransaction({ defaultDate: this.defaultDate() }));
+      empty.appendChild(add);
+      hero.appendChild(empty);
+    }
+    return hero;
+  },
+
+  defaultDate() {
+    return this.currentMonth === getCurrentMonth() ? getToday() : `${this.currentMonth}-01`;
+  },
+
+  // ---------------------------------------------------------------------------
+  // Wallet: one physical-feeling card per account.
+  cardTreatment(account, index = -1) {
+    let hash = 0;
+    `${account.id}${account.currency}`.split('').forEach(char => { hash = ((hash << 5) - hash + char.charCodeAt(0)) | 0; });
+    const tones = [
+      ['#1F3B63', '#0E1630', '#4ECDC4'],
+      ['#3A2552', '#141030', '#FF8A78'],
+      ['#4A2436', '#170F25', '#FFE66D'],
+      ['#174A4C', '#0B1A26', '#86E0D9'],
+      ['#2A2F5E', '#10122A', '#AA96DA'],
+      ['#13414F', '#0A1524', '#FFE66D']
+    ];
+    const byCurrency = { USD: ['#1E4A3A', '#0B1A1C', '#9FE3B8'], EUR: ['#263C70', '#0E1430', '#FFE66D'] };
+    const pick = index >= 0 ? index : Math.abs(hash);
+    const tone = byCurrency[account.currency] && !account.primary ? byCurrency[account.currency] : tones[pick % tones.length];
+    return { from: tone[0], to: tone[1], ink: tone[2], angle: 120 + (Math.abs(hash) % 60), seed: Math.abs(hash) % 7 };
+  },
+
+  renderWallet(accounts) {
+    const active = accounts.filter(account => account.activo !== false);
+    const section = create('section', { className: 'wallet', 'aria-labelledby': 'wallet-title' });
+    const head = create('div', { className: 'section-head' });
+    head.appendChild(create('h2', { id: 'wallet-title', className: 'section-title', textContent: 'Cuentas' }));
+    const manage = create('button', { type: 'button', className: 'btn btn-quiet btn-sm', textContent: 'Gestionar cuentas' });
+    on(manage, 'click', () => Router.navigate('/settings?section=accounts'));
+    head.appendChild(manage);
+    section.appendChild(head);
+
+    const rail = create('div', { className: 'wallet-rail', role: 'list' });
+    const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches && !Viz.reducedMotion();
+    active.forEach(account => {
+      const look = this.cardTreatment(account, accounts.indexOf(account));
+      const selected = this.filters.accountId === account.id;
+      const card = create('button', {
+        type: 'button',
+        className: `wcard${selected ? ' is-selected' : ''}`,
+        role: 'listitem',
+        'aria-pressed': String(selected),
+        'aria-label': `${account.nombre}, ${account.currency}${account.primary ? ', principal' : ''}. ${selected ? 'Quitar filtro' : 'Ver solo sus movimientos'}`
+      });
+      card.style.setProperty('--wc-from', look.from);
+      card.style.setProperty('--wc-to', look.to);
+      card.style.setProperty('--wc-ink', look.ink);
+      card.style.setProperty('--wc-angle', `${look.angle}deg`);
+      const wave = 18 + look.seed * 6;
+      card.innerHTML = `
+        <svg class="wcard-lines" viewBox="0 0 300 190" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M-10 ${120 - look.seed * 4} C 80 ${120 - wave}, 150 ${150 + wave / 2}, 310 ${96 + look.seed * 3}"/>
+          <path d="M-10 ${138 - look.seed * 4} C 90 ${138 - wave}, 160 ${168 + wave / 2}, 310 ${114 + look.seed * 3}"/>
+          <path d="M-10 ${156 - look.seed * 4} C 100 ${156 - wave}, 170 ${186 + wave / 2}, 310 ${132 + look.seed * 3}"/>
+        </svg>
+        <span class="wcard-glare" aria-hidden="true"></span>
+        <span class="wcard-top"><span class="wcard-name"></span>${account.primary ? '<span class="wcard-badge">Principal</span>' : ''}</span>
+        <span class="wcard-bottom">
+          <span class="wcard-label">${account.balanceStatus === 'verified' ? 'Saldo' : 'Saldo sin conciliar'}</span>
+          <span class="wcard-balance"></span>
+        </span>
+        <span class="wcard-currency">${account.currency}</span>`;
+      $('.wcard-name', card).textContent = account.nombre;
+      $('.wcard-balance', card).textContent = account.balanceStatus === 'verified' ? this.money(account.balance, account.currency) : 'Por conciliar';
+      on(card, 'click', () => {
+        this.filters.accountId = this.filters.accountId === account.id ? '' : account.id;
+        $$('.wcard', rail).forEach(other => {
+          const isOn = other === card && this.filters.accountId === account.id;
+          other.classList.toggle('is-selected', isOn);
+          other.setAttribute('aria-pressed', String(isOn));
+        });
+        this.refreshLedger();
+      });
+      if (finePointer) {
+        on(card, 'pointermove', event => {
+          const box = card.getBoundingClientRect();
+          const px = (event.clientX - box.left) / box.width;
+          const py = (event.clientY - box.top) / box.height;
+          card.style.setProperty('--gx', `${(px * 100).toFixed(1)}%`);
+          card.style.setProperty('--gy', `${(py * 100).toFixed(1)}%`);
+          card.style.setProperty('--rx', `${((0.5 - py) * 8).toFixed(2)}deg`);
+          card.style.setProperty('--ry', `${((px - 0.5) * 10).toFixed(2)}deg`);
+          card.classList.add('is-tilting');
+        });
+        on(card, 'pointerleave', () => {
+          card.classList.remove('is-tilting');
+          card.style.setProperty('--rx', '0deg');
+          card.style.setProperty('--ry', '0deg');
+        });
+      }
+      rail.appendChild(card);
+    });
+    if (!active.length) {
+      const add = create('button', { type: 'button', className: 'wcard wcard-add', innerHTML: `${icon('plus', 22)}<span>Agregar una cuenta</span>` });
+      on(add, 'click', () => Router.navigate('/settings?section=accounts'));
+      rail.appendChild(add);
+    }
+    section.appendChild(rail);
+    return section;
+  },
+
+  // ---------------------------------------------------------------------------
+  // Calendar heatmap: how much went out each day.
+  dailySpend(transactions, currency) {
+    const days = {};
+    const scheduled = new Set();
+    transactions.forEach(tx => {
+      if (tx.isTransfer || (tx.currencyCode || currency) !== currency) return;
+      if (tx.isRecurringInstance && tx.occurrenceStatus !== 'posted') {
+        if (tx.occurrenceStatus !== 'skipped' && tx.tipo === 'expense') scheduled.add(tx.fecha);
+        return;
+      }
+      if (tx.tipo === 'expense') days[tx.fecha] = (days[tx.fecha] || 0) + tx.monto;
+      if (tx.tipo === 'refund') days[tx.fecha] = (days[tx.fecha] || 0) - tx.monto;
+    });
+    return { days, scheduled };
+  },
+
+  heatColor(t) {
+    const a = [78, 205, 196];
+    const b = [255, 107, 107];
+    const mix = a.map((channel, i) => Math.round(channel + (b[i] - channel) * t));
+    return `rgba(${mix[0]}, ${mix[1]}, ${mix[2]}, ${(0.22 + t * 0.68).toFixed(2)})`;
+  },
+
+  renderCalendar(transactions, currency, { month = this.currentMonth, onDay = null } = {}) {
+    const section = create('section', { className: 'panel heat', 'aria-labelledby': 'heat-title' });
+    const head = create('div', { className: 'section-head' });
+    head.appendChild(create('h2', { id: 'heat-title', className: 'section-title', textContent: 'Gasto por día' }));
+    const scale = create('div', { className: 'heat-scale', 'aria-hidden': 'true' });
+    scale.innerHTML = '<span>Menos</span><i></i><span>Más</span>';
+    head.appendChild(scale);
+    section.appendChild(head);
+
+    const { days, scheduled } = this.dailySpend(transactions, currency);
+    const values = Object.values(days).filter(value => value > 0);
+    const max = Math.max(...values, 1);
+    const [year, monthNumber] = month.split('-').map(Number);
+    const daysInMonth = new Date(year, monthNumber, 0).getDate();
+    const firstWeekday = (new Date(year, monthNumber - 1, 1).getDay() + 6) % 7;
+    const today = getToday();
+
+    const grid = create('div', { className: 'heat-grid', role: 'grid', 'aria-label': 'Gasto diario del mes' });
+    ['L', 'M', 'M', 'J', 'V', 'S', 'D'].forEach(label => grid.appendChild(create('span', { className: 'heat-weekday', 'aria-hidden': 'true', textContent: label })));
+    for (let k = 0; k < firstWeekday; k++) grid.appendChild(create('span', { className: 'heat-pad', 'aria-hidden': 'true' }));
+    const selectedDay = !onDay && this.filters.fechaDesde && this.filters.fechaDesde === this.filters.fechaHasta ? this.filters.fechaDesde : '';
+    for (let day = 1; day <= daysInMonth; day++) {
+      const date = `${month}-${String(day).padStart(2, '0')}`;
+      const spent = days[date] || 0;
+      const intensity = spent > 0 ? Math.sqrt(spent / max) : 0;
+      const label = `${formatFechaLarga(date)}: ${spent > 0 ? (Viz.isPrivate() ? 'importe oculto' : this.money(spent, currency)) : 'sin gastos'}${scheduled.has(date) ? ', con pagos programados' : ''}`;
+      const cell = create('button', {
+        type: 'button',
+        className: `heat-day${spent > 0 ? ' has-spend' : ''}${date === today ? ' is-today' : ''}${date > today ? ' is-future' : ''}${scheduled.has(date) ? ' is-scheduled' : ''}${selectedDay === date ? ' is-selected' : ''}`,
+        'aria-label': label,
+        'aria-pressed': String(selectedDay === date),
+        title: label
+      });
+      if (spent > 0) cell.style.setProperty('--heat', this.heatColor(intensity));
+      if (intensity > 0.6) cell.classList.add('is-hot');
+      cell.appendChild(create('span', { textContent: String(day) }));
+      on(cell, 'click', () => {
+        if (onDay) { onDay(date); return; }
+        const same = this.filters.fechaDesde === date && this.filters.fechaHasta === date;
+        this.filters.fechaDesde = same ? '' : date;
+        this.filters.fechaHasta = same ? '' : date;
+        $$('.heat-day', grid).forEach(other => {
+          const isOn = other === cell && !same;
+          other.classList.toggle('is-selected', isOn);
+          other.setAttribute('aria-pressed', String(isOn));
+        });
+        this.refreshLedger();
+        if (!same && window.matchMedia('(max-width: 1023px)').matches) {
+          $('#ledger-title')?.scrollIntoView({ behavior: Viz.reducedMotion() ? 'auto' : 'smooth', block: 'start' });
+        }
+      });
+      grid.appendChild(cell);
+    }
+    section.appendChild(grid);
+
+    const peak = Object.entries(days).sort((a, b) => b[1] - a[1])[0];
+    const foot = create('p', { className: 'heat-foot' });
+    if (peak && peak[1] > 0) {
+      const [, , d] = peak[0].split('-');
+      const weekday = parseFecha(peak[0]).toLocaleDateString(localStorage.getItem('pate_locale') || 'es-AR', { weekday: 'long' });
+      foot.textContent = `El día de mayor gasto fue el ${weekday} ${Number(d)}, con ${this.money(peak[1], currency)}.`;
+    } else {
+      foot.textContent = 'Todavía no hay gastos registrados en este mes.';
+    }
+    if (scheduled.size) foot.appendChild(create('span', { className: 'heat-foot-note', textContent: ' Los días con contorno tienen pagos programados.' }));
+    section.appendChild(foot);
+    return section;
+  },
+
+  analyticsTab: 'resumen',
+
+  // Escritorio: everything Resumen shows, grouped in tabs. Only the active tab is
+  // built; opening a tab builds it again so its charts and figures play their entrance.
+  renderAnalytics() {
+    const { summary, transactions, categories, burnRate, trends } = this.data;
+    const currency = summary.activeCurrency || 'EUR';
+    const aside = create('aside', { className: 'home-analytics', 'aria-labelledby': 'analytics-title' });
+    aside.appendChild(create('h2', { id: 'analytics-title', className: 'analytics-title', textContent: 'Analítica' }));
+    const tabs = [
+      { id: 'resumen', label: 'Resumen' },
+      { id: 'categorias', label: 'Categorías' },
+      { id: 'evolucion', label: 'Evolución' },
+      { id: 'metas', label: 'Metas' }
+    ];
+    const builders = {
+      resumen: () => [
+        SummaryPage.renderResult(summary, currency),
+        burnRate?.currentMonth?.length ? SummaryPage.renderBurnRate(burnRate, currency, this.currentMonth) : null,
+        this.renderCalendar(transactions, currency),
+        summary.currencyTotals?.length ? SummaryPage.renderCurrencyTotals(summary) : null
+      ],
+      categorias: () => [
+        summary.porCategoria.some(cat => cat.neto > 0)
+          ? SummaryPage.renderBreakdown(summary, categories, currency)
+          : create('p', { className: 'calm-note is-neutral', textContent: 'No hay gastos por categoría en este mes.' }),
+        SummaryPage.renderFixedVariable(summary, currency),
+        SummaryPage.renderIncomeSplit(summary, currency)
+      ],
+      evolucion: () => [this.renderEvolution(trends, currency)],
+      metas: () => [this.renderGoalsGlance(summary) || create('p', { className: 'calm-note is-neutral', textContent: 'No hay metas para este mes.' })]
+    };
+    // Continuity keys of the charts each tab draws; forgetting them makes the next draw an entrance.
+    const chartKeys = { resumen: ['line:summary-burn'], categorias: [], evolucion: ['bar:home-evolution'], metas: [] };
+    const tabList = create('div', { className: 'analytics-tabs', role: 'tablist', 'aria-label': 'Secciones de analítica' });
+    const panels = {};
+    const buttons = {};
+    const select = (id, { focus = false, entrance = true } = {}) => {
+      this.analyticsTab = id;
+      tabs.forEach(tab => {
+        const active = tab.id === id;
+        buttons[tab.id].setAttribute('aria-selected', String(active));
+        buttons[tab.id].tabIndex = active ? 0 : -1;
+        panels[tab.id].hidden = !active;
+        if (!active) panels[tab.id].replaceChildren();
+      });
+      tabList.style.setProperty('--tab-index', String(tabs.findIndex(tab => tab.id === id)));
+      if (entrance) {
+        chartKeys[id].forEach(key => Viz.charts.delete(key));
+        Motion.memory.delete('donut:summary-breakdown');
+      }
+      panels[id].replaceChildren(...builders[id]().filter(Boolean));
+      if (entrance) Motion.replay(panels[id]);
+      if (focus) buttons[id].focus();
+    };
+    tabs.forEach((tab, index) => {
+      const button = create('button', {
+        type: 'button', role: 'tab', className: 'analytics-tab', id: `home-tab-${tab.id}`,
+        'aria-controls': `home-panel-${tab.id}`, textContent: tab.label
+      });
+      on(button, 'click', () => { if (this.analyticsTab !== tab.id || !panels[tab.id].childElementCount) select(tab.id); });
+      on(button, 'keydown', event => {
+        const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+        if (!step) return;
+        event.preventDefault();
+        select(tabs[(index + step + tabs.length) % tabs.length].id, { focus: true });
+      });
+      buttons[tab.id] = button;
+      tabList.appendChild(button);
+      panels[tab.id] = create('div', { className: 'analytics-panel', role: 'tabpanel', id: `home-panel-${tab.id}`, 'aria-labelledby': button.id, tabindex: '0' });
+    });
+    tabList.appendChild(create('span', { className: 'analytics-tab-ink', 'aria-hidden': 'true' }));
+    aside.appendChild(tabList);
+    tabs.forEach(tab => aside.appendChild(panels[tab.id]));
+    // First paint of the page: the page entrance already animates the active tab.
+    select(tabs.some(tab => tab.id === this.analyticsTab) ? this.analyticsTab : 'resumen', { entrance: false });
+    return aside;
+  },
+
+  renderEvolution(trends, currency) {
+    const evolution = create('section', { className: 'panel' });
+    const head = create('div', { className: 'section-head is-stacked' });
+    head.appendChild(create('h2', { className: 'section-title', textContent: 'Últimos seis meses' }));
+    head.appendChild(create('p', { className: 'panel-text', textContent: 'Ingresos y gastos por mes; la línea marca lo que quedó.' }));
+    evolution.appendChild(head);
+    const data = trends?.monthlyData || [];
+    if (!data.length) {
+      evolution.appendChild(create('p', { className: 'calm-note is-neutral', textContent: 'Todavía no hay meses para comparar.' }));
+      return evolution;
+    }
+    const chart = create('div', { className: 'chart-box' });
+    evolution.appendChild(chart);
+    evolution.appendChild(Viz.legend([{ label: 'Ingresos', color: '#4ECDC4' }, { label: 'Gastos netos', color: '#FF6B6B' }, { label: 'Ahorro', color: '#FFE66D' }]));
+    Viz.barChart(chart, {
+      key: 'home-evolution',
+      keys: data.map(item => item.month),
+      labels: EstadisticasPage.monthLabels(trends),
+      tipLabels: EstadisticasPage.monthLabels(trends, 'long'),
+      series: [
+        { label: 'Ingresos', color: '#4ECDC4', data: data.map(item => item.ingresos) },
+        { label: 'Gastos netos', color: '#FF6B6B', data: data.map(item => item.gastosNetos) }
+      ],
+      line: { label: 'Ahorro', color: '#FFE66D', data: data.map(item => item.ahorro) },
+      format: (value, full) => (full ? this.money(value, currency) : Viz.moneyCompact(value, currency)),
+      height: 220,
+      ariaLabel: 'Ingresos y gastos netos de los últimos seis meses'
+    });
+    const more = create('button', { type: 'button', className: 'btn btn-quiet btn-sm', textContent: 'Ver análisis completo' });
+    on(more, 'click', () => Router.navigate('/estadisticas'));
+    evolution.appendChild(more);
+    return evolution;
+  },
+
+  renderGoalsGlance(summary) {
+    if (!summary.metas?.length) return null;
+    const currency = summary.activeCurrency;
+    const section = create('section', { className: 'panel glance', 'aria-labelledby': 'glance-title' });
+    const head = create('div', { className: 'section-head' });
+    head.appendChild(create('h2', { id: 'glance-title', className: 'section-title', textContent: 'Metas del mes' }));
+    const more = create('button', { type: 'button', className: 'btn btn-quiet btn-sm', textContent: 'Ver metas' });
+    on(more, 'click', () => Router.navigate('/goals'));
+    head.appendChild(more);
+    section.appendChild(head);
+    const list = create('ul', { className: 'glance-list' });
+    summary.metas.forEach(goal => {
+      const isSaving = goal.tipo === 'ahorro_mensual';
+      const ratio = goal.meta > 0 ? goal.progresoActual / goal.meta : 0;
+      const name = isSaving ? 'Ahorro mensual' : goal.tipo === 'gasto_general' ? 'Gasto total' : (goal.categoryName || 'Categoría').replace(/^\s*[└─]\s*/, '');
+      const state = isSaving ? (ratio >= 1 ? 'is-done' : '') : (ratio >= 1 ? 'is-over' : ratio >= 0.8 ? 'is-near' : '');
+      const item = create('li', { className: `glance-item ${state}` });
+      item.appendChild(create('span', { className: 'glance-name', textContent: name }));
+      item.appendChild(create('span', { className: 'glance-pct', textContent: `${Math.max(0, Math.round(ratio * 100))} %` }));
+      const bar = create('span', { className: `glance-bar${isSaving ? ' is-saving' : ''}`, 'aria-hidden': 'true' });
+      bar.appendChild(create('i', { style: { width: `${Math.max(0, Math.min(100, ratio * 100))}%` } }));
+      item.appendChild(bar);
+      const remaining = goal.meta - goal.progresoActual;
+      item.appendChild(create('span', {
+        className: 'glance-note',
+        textContent: isSaving
+          ? (remaining > 0 ? `Te faltan ${this.money(remaining, currency)}` : 'Meta cumplida')
+          : (remaining >= 0 ? `Te quedan ${this.money(remaining, currency)}` : `Te pasaste por ${this.money(-remaining, currency)}`)
+      }));
+      list.appendChild(item);
+    });
+    section.appendChild(list);
+    return section;
+  },
+
+  // ---------------------------------------------------------------------------
+  // Ledger.
+  renderLedger(root, transactions, categories, accounts) {
+    root.replaceChildren();
+    const head = create('div', { className: 'section-head' });
+    head.appendChild(create('h2', { id: 'ledger-title', className: 'section-title', textContent: 'Movimientos' }));
+    this.ledgerCount = create('span', { className: 'section-count' });
+    head.appendChild(this.ledgerCount);
+    root.appendChild(head);
+
+    const toolbar = create('div', { className: 'ledger-toolbar' });
+    const search = create('label', { className: 'search-field' });
+    search.innerHTML = icon('search', 18);
+    const input = create('input', { type: 'search', placeholder: 'Buscar por título', 'aria-label': 'Buscar movimientos por título', value: this.filters.texto });
+    on(input, 'input', () => {
+      this.filters.texto = input.value.trim();
+      this.refreshLedger(false);
+    });
+    search.appendChild(input);
+    toolbar.appendChild(search);
+
+    const types = create('div', { className: 'segmented', role: 'group', 'aria-label': 'Tipo de movimiento' });
+    [['', 'Todo'], ['expense', 'Gastos'], ['income', 'Ingresos'], ['transfer', 'Transferencias']].forEach(([value, label]) => {
+      const button = create('button', { type: 'button', className: 'segmented-option', textContent: label, 'aria-pressed': String(this.filters.tipo === value) });
+      on(button, 'click', () => {
+        this.filters.tipo = value;
+        $$('.segmented-option', types).forEach(option => option.setAttribute('aria-pressed', String(option === button)));
+        this.refreshLedger();
+      });
+      types.appendChild(button);
+    });
+    toolbar.appendChild(types);
+
+    const more = create('button', { type: 'button', className: 'btn btn-ghost btn-sm ledger-more', innerHTML: `${icon('filter', 18)}<span>Filtros</span>` });
+    on(more, 'click', () => this.showFilterModal(categories, transactions));
+    this.filterButton = more;
+    toolbar.appendChild(more);
+    root.appendChild(toolbar);
+
+    this.chipRow = create('div', { className: 'chip-row', 'aria-live': 'polite' });
+    root.appendChild(this.chipRow);
+    this.ledgerList = create('div', { className: 'ledger-list' });
+    root.appendChild(this.ledgerList);
+    this.refreshLedger(false);
+  },
+
+  advancedFilterCount() {
+    return ['accountId', 'categoryId', 'clasificacion', 'montoMin', 'montoMax', 'fechaDesde', 'fechaHasta'].filter(key => this.filters[key] !== '').length;
+  },
+
+  refreshLedger(animate = true) {
+    if (!this.ledgerList || !this.data) return;
+    const { transactions, accounts } = this.data;
+    const filtered = this.applyFilters(transactions);
+    const count = this.advancedFilterCount();
+    this.filterButton.classList.toggle('is-active', count > 0);
+    this.filterButton.querySelector('span').textContent = count ? `Filtros (${count})` : 'Filtros';
+    this.ledgerCount.textContent = `${filtered.length} de ${transactions.length}`;
+    this.renderChips(accounts);
+
+    const list = this.ledgerList;
+    list.replaceChildren();
+    list.classList.toggle('is-refreshing', animate && !Viz.reducedMotion());
+    if (!filtered.length) {
+      const empty = create('div', { className: 'empty-state empty-inline' });
+      empty.innerHTML = icon(this.hasActiveFilters() ? 'filter' : 'list', 24);
+      empty.appendChild(create('p', { className: 'empty-state-title', textContent: this.hasActiveFilters() ? 'Ningún movimiento coincide con los filtros' : 'No hay movimientos este mes' }));
+      if (this.hasActiveFilters()) {
+        const clear = create('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Quitar filtros' });
+        on(clear, 'click', () => this.clearFilters());
+        empty.appendChild(clear);
+      } else {
+        const add = create('button', { type: 'button', className: 'btn btn-primary btn-sm', innerHTML: `${icon('plus', 16)}<span>Nueva transacción</span>` });
+        on(add, 'click', () => App.newTransaction({ defaultDate: this.defaultDate() }));
+        empty.appendChild(add);
+      }
+      list.appendChild(empty);
+      return;
+    }
+
+    const currency = this.data.summary.activeCurrency;
+    groupTransactionsByDate(filtered).forEach(group => {
+      const day = create('section', { className: 'ledger-day', 'aria-label': formatFechaLarga(group.fecha) });
+      const dayHead = create('div', { className: 'day-head' });
+      const date = parseFecha(group.fecha);
+      const weekday = date.toLocaleDateString(localStorage.getItem('pate_locale') || 'es-AR', { weekday: 'long' });
+      const dayName = create('h3', { className: 'day-name' });
+      dayName.appendChild(create('span', { className: 'day-number', textContent: String(date.getDate()) }));
+      dayName.appendChild(create('span', { textContent: weekday.charAt(0).toUpperCase() + weekday.slice(1) }));
+      if (group.fecha === getToday()) dayName.appendChild(create('span', { className: 'day-today', textContent: 'Hoy' }));
+      dayHead.appendChild(dayName);
+      const net = group.items.reduce((sum, tx) => {
+        if (tx.isTransfer || (tx.currencyCode || currency) !== currency) return sum;
+        if (tx.isRecurringInstance && tx.occurrenceStatus === 'skipped') return sum;
+        if (tx.tipo === 'expense') return sum - tx.monto;
+        return sum + tx.monto;
+      }, 0);
+      if (Math.abs(net) > 0.004) {
+        dayHead.appendChild(create('span', {
+          className: `day-total ${net < 0 ? 'is-out' : 'is-in'}`,
+          textContent: Viz.isPrivate() ? '••••••' : `${net < 0 ? '−' : '+'}${this.money(Math.abs(net), currency)}`
+        }));
+      }
+      day.appendChild(dayHead);
+      group.items.forEach(tx => day.appendChild(this.renderRow(tx)));
+      list.appendChild(day);
+    });
+  },
+
+  renderChips(accounts) {
+    const row = this.chipRow;
+    row.replaceChildren();
+    const chip = (label, clear) => {
+      const button = create('button', { type: 'button', className: 'chip', 'aria-label': `Quitar filtro: ${label}`, innerHTML: `<span></span>${icon('close', 14)}` });
+      $('span', button).textContent = label;
+      on(button, 'click', clear);
+      row.appendChild(button);
+    };
+    const f = this.filters;
+    if (f.fechaDesde && f.fechaDesde === f.fechaHasta) chip(formatFechaLarga(f.fechaDesde), () => this.clearFilter(['fechaDesde', 'fechaHasta']));
+    else {
+      if (f.fechaDesde) chip(`Desde ${formatFechaCorta(f.fechaDesde)}`, () => this.clearFilter(['fechaDesde']));
+      if (f.fechaHasta) chip(`Hasta ${formatFechaCorta(f.fechaHasta)}`, () => this.clearFilter(['fechaHasta']));
+    }
+    if (f.accountId) chip(accounts.find(account => account.id === f.accountId)?.nombre || 'Cuenta', () => this.clearFilter(['accountId']));
+    if (f.categoryId) chip(this.catMap[f.categoryId]?.nombre || 'Categoría', () => this.clearFilter(['categoryId']));
+    if (f.clasificacion) chip(f.clasificacion === 'fijo' ? 'Fijos' : f.clasificacion === 'variable' ? 'Variables' : `Clase ${f.clasificacion}`, () => this.clearFilter(['clasificacion']));
+    if (f.montoMin) chip(`Desde ${f.montoMin}`, () => this.clearFilter(['montoMin']));
+    if (f.montoMax) chip(`Hasta ${f.montoMax}`, () => this.clearFilter(['montoMax']));
+    if (row.childElementCount > 1) {
+      const clearAll = create('button', { type: 'button', className: 'btn btn-quiet btn-sm', textContent: 'Quitar todos' });
+      on(clearAll, 'click', () => this.clearFilters());
+      row.appendChild(clearAll);
+    }
+    row.hidden = !row.childElementCount;
+  },
+
+  clearFilter(keys) {
+    keys.forEach(key => { this.filters[key] = ''; });
+    this.syncFilterUI();
+  },
+
+  clearFilters() {
+    Object.keys(this.filters).forEach(key => { this.filters[key] = ''; });
+    this.syncFilterUI();
+  },
+
+  // Calendar and wallet reflect the filters, so re-render them with the ledger.
+  syncFilterUI() {
+    const selectedDay = this.filters.fechaDesde && this.filters.fechaDesde === this.filters.fechaHasta ? this.filters.fechaDesde : '';
+    $$('.heat-day').forEach(cell => {
+      const isOn = Boolean(selectedDay) && cell.getAttribute('aria-label').startsWith(formatFechaLarga(selectedDay));
+      cell.classList.toggle('is-selected', isOn);
+      cell.setAttribute('aria-pressed', String(isOn));
+    });
+    $$('.wcard:not(.wcard-add)').forEach((card, index) => {
+      const account = this.data.accounts.filter(item => item.activo !== false)[index];
+      const isOn = account && this.filters.accountId === account.id;
+      card.classList.toggle('is-selected', Boolean(isOn));
+      card.setAttribute('aria-pressed', String(Boolean(isOn)));
+    });
+    const input = $('.ledger-toolbar input');
+    if (input) input.value = this.filters.texto;
+    $$('.ledger-toolbar .segmented-option').forEach((option, index) => {
+      option.setAttribute('aria-pressed', String(['', 'expense', 'income', 'transfer'][index] === this.filters.tipo));
+    });
+    this.refreshLedger();
+  },
+
+  fmtSigned(tx) {
+    if (tx.isTransfer) return this.transferAmountText(tx);
+    const sign = tx.tipo === 'expense' ? '−' : '+';
+    return Viz.isPrivate() ? '••••••' : `${sign}${this.money(tx.monto, tx.currencyCode || 'EUR')}`;
+  },
+
+  rowIcon(tx) {
+    if (tx.isTransfer) return { name: 'transfer', color: '#8A90C9' };
+    if (tx.tipo === 'income') return { name: 'income', color: '#4ECDC4' };
+    if (tx.tipo === 'refund') return { name: 'refund', color: '#FFE66D' };
+    const category = this.catMap?.[tx.categoryId];
+    const parent = category?.parentId ? this.catMap[category.parentId] : null;
+    return { name: categoryIconName(category, parent), color: category?.color || parent?.color || '#FF6B6B' };
+  },
+
+  renderRow(tx) {
+    const category = this.catMap[tx.categoryId];
+    const pending = tx.isTransfer ? tx.status !== 'posted' : (tx.isRecurringInstance && tx.occurrenceStatus !== 'posted');
+    const skipped = tx.isRecurringInstance && tx.occurrenceStatus === 'skipped';
+    const labels = { expense: 'Gasto', income: 'Ingreso', refund: 'Reembolso', transfer: 'Transferencia' };
+    const amountText = this.fmtSigned(tx);
+    const row = create('div', {
+      className: `tx${pending ? ' is-pending' : ''}${skipped ? ' is-skipped' : ''}`,
+      role: 'button', tabindex: '0',
+      'aria-label': `${labels[tx.tipo] || 'Movimiento'}: ${tx.titulo}, ${Viz.isPrivate() ? 'importe oculto' : amountText}${pending ? ', programado' : ''}. Abrir detalle`
+    });
+    if (typeof tx.comments === 'string' && tx.comments.length > 0) row.title = `Comentarios: ${tx.comments}`;
+    const glyph = this.rowIcon(tx);
+    const badge = create('span', { className: 'tx-icon', 'aria-hidden': 'true', innerHTML: icon(glyph.name, 18) });
+    badge.style.setProperty('--tone', glyph.color);
+    const main = create('span', { className: 'tx-main' });
+    main.appendChild(create('span', { className: 'tx-title', textContent: tx.titulo }));
+    const meta = create('span', { className: 'tx-meta' });
+    meta.appendChild(create('span', { textContent: this.transactionMeta(tx, category) }));
+    if (pending && !skipped) meta.appendChild(create('span', { className: 'tx-tag', textContent: 'Programado' }));
+    if (skipped) meta.appendChild(create('span', { className: 'tx-tag', textContent: 'Omitido' }));
+    if (tx.recurrente && !pending) meta.appendChild(create('span', { className: 'tx-tag is-quiet', innerHTML: `${icon('repeat', 12)}Recurrente` }));
+    main.appendChild(meta);
+    const account = create('span', { className: 'tx-account', textContent: tx.isTransfer ? '' : (tx.accountName || '') });
+    const amount = create('span', { className: `tx-amount is-${tx.isTransfer ? 'transfer' : tx.tipo}`, textContent: amountText });
+    row.append(badge, main, account, amount);
+    const open = () => this.showTransactionOptions(tx, this.catMap);
+    on(row, 'click', open);
+    on(row, 'keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        open();
+      }
+    });
+    return row;
+  },
+
+  // Secondary line of a ledger row, written as plain language.
+  transactionMeta(tx, category) {
+    if (tx.isTransfer) return tx.accountName;
+    if (tx.tipo === 'income') return `Ingreso${tx.clasificacion ? ` ${tx.clasificacion}` : ''}`;
+    if (tx.tipo === 'refund') return category ? `Reintegro de ${category.nombre}` : 'Reintegro';
+    return category ? category.nombre : 'Sin categoría';
+  },
+
+  transferAmountText(tx) {
+    if (Viz.isPrivate()) return '••••••';
+    if (tx.fromCurrency === tx.toCurrency && tx.monto === tx.receivedAmount) {
+      return this.money(tx.monto, tx.fromCurrency);
+    }
+    return `${this.money(tx.monto, tx.fromCurrency)} a ${this.money(tx.receivedAmount, tx.toCurrency)}`;
+  },
+
+  // Kept for pages that still mark values as sensitive.
+  markSensitive(element, value = element.textContent) {
+    element.classList.add('sensitive-value');
+    element.dataset.publicValue = value;
+    element.textContent = Viz.isPrivate() ? '••••••' : value;
+  },
+
+  applyPrivacy(hidden) {
+    localStorage.setItem('pate_hide_income', String(hidden));
+    App.refreshRoute();
+  },
+
+  // ---------------------------------------------------------------------------
+  // Detail sheets.
+  detailHeader(tx, amountText) {
+    const glyph = this.rowIcon(tx);
+    const header = create('div', { className: 'detail-hero' });
+    const badge = create('span', { className: 'tx-icon tx-icon-lg', 'aria-hidden': 'true', innerHTML: icon(glyph.name, 22) });
+    badge.style.setProperty('--tone', glyph.color);
+    header.appendChild(badge);
+    const text = create('div');
+    text.appendChild(create('p', { className: 'detail-title', textContent: tx.titulo }));
+    text.appendChild(create('p', { className: `detail-amount is-${tx.isTransfer ? 'transfer' : tx.tipo}`, textContent: amountText }));
+    header.appendChild(text);
+    return header;
+  },
+
+  detailList(rows) {
+    const list = create('dl', { className: 'detail-list' });
+    rows.filter(Boolean).forEach(([label, value]) => {
+      const row = create('div');
+      row.appendChild(create('dt', { textContent: label }));
+      row.appendChild(create('dd', { textContent: value }));
+      list.appendChild(row);
+    });
+    return list;
+  },
+
+  showTransactionOptions(tx, catMap) {
+    if (tx.isTransfer) return this.showTransferDetails(tx);
+    const refresh = () => this.render({ month: this.currentMonth });
+    const footer = create('div', { className: 'modal-actions' });
+    const remove = create('button', {
+      className: 'btn btn-danger-ghost', type: 'button',
+      innerHTML: `${icon('trash', 18)}<span>${tx.isRecurringInstance ? 'Omitir ocurrencia' : 'Eliminar'}</span>`,
+      disabled: tx.isRecurringInstance && tx.occurrenceStatus === 'posted'
+    });
+    on(remove, 'click', async () => {
+      try {
+        if (tx.isRecurringInstance) await API.transactions.skipOccurrence(tx.originalId, tx.fecha);
+        else await API.transactions.delete(tx.id);
+        Modal.hide();
+        showToast(tx.isRecurringInstance ? 'Ocurrencia omitida' : 'Transacción eliminada');
+        refresh();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+    footer.appendChild(remove);
+    footer.appendChild(create('span', { className: 'modal-actions-spacer' }));
+    if (tx.isRecurringInstance && tx.occurrenceStatus !== 'posted' && tx.occurrenceStatus !== 'skipped' && tx.fecha <= getToday()) {
+      footer.appendChild(create('button', {
+        className: 'btn btn-ghost', type: 'button', textContent: 'Contabilizar ocurrencia',
+        onClick: async () => {
+          try {
+            await API.transactions.postOccurrence(tx.originalId, tx.fecha);
+            Modal.hide();
+            showToast('Ocurrencia contabilizada');
+            await refresh();
+          } catch (error) { showToast(error.message, 'error'); }
+        }
+      }));
+    }
+    footer.appendChild(create('button', {
+      className: 'btn btn-primary', type: 'button',
+      innerHTML: `${icon('edit', 18)}<span>Editar</span>`,
+      onClick: () => {
+        Modal.hide();
+        TransactionForm.show(refresh, tx);
+      }
+    }));
+
+    const category = catMap[tx.categoryId];
+    const parent = category?.parentId ? catMap[category.parentId] : null;
+    const body = create('div', { className: 'detail' });
+    body.appendChild(this.detailHeader(tx, this.fmtSigned(tx)));
+    const status = tx.isRecurringInstance
+      ? ({ posted: 'Contabilizada', skipped: 'Omitida' }[tx.occurrenceStatus] || 'Programada')
+      : null;
+    body.appendChild(this.detailList([
+      tx.tipo !== 'income' && ['Categoría', category ? (parent ? `${parent.nombre}, ${category.nombre}` : category.nombre) : 'Sin categoría'],
+      ['Fecha', formatFechaLarga(tx.fecha)],
+      tx.accountName && ['Cuenta', `${tx.accountName} (${tx.currencyCode || 'EUR'})`],
+      tx.tipo === 'expense' && ['Clasificación', tx.clasificacion === 'fijo' ? 'Fijo' : 'Variable'],
+      tx.tipo === 'income' && tx.clasificacion && ['Clasificación', tx.clasificacion],
+      tx.recurrente && ['Frecuencia', { monthly: 'Mensual', bimonthly: 'Bimensual', quarterly: 'Trimestral', semiannual: 'Semestral', annual: 'Anual' }[tx.frecuencia] || 'Recurrente'],
+      status && ['Estado', status],
+      typeof tx.comments === 'string' && tx.comments.length > 0 && ['Comentarios', tx.comments]
+    ]));
+    Modal.show('Detalle del movimiento', body, { footer });
+  },
+
+  showTransferDetails(tx) {
+    const body = create('div', { className: 'detail' });
+    body.appendChild(this.detailHeader({ ...tx, tipo: 'transfer' }, this.transferAmountText(tx)));
+    const masked = value => (Viz.isPrivate() ? '••••••' : value);
+    body.appendChild(this.detailList([
+      ['Recorrido', tx.accountName],
+      ['Fecha', formatFechaLarga(tx.fecha)],
+      ['Estado', tx.status === 'posted' ? 'Contabilizada' : 'Programada'],
+      ['Débito total', masked(formatearMoneda(tx.totalDebit, tx.fromCurrency))],
+      tx.fromCurrency !== tx.toCurrency && ['Tasa efectiva', masked(`${formatearMoneda(tx.receivedAmount, tx.toCurrency)} por ${formatearMoneda(tx.monto, tx.fromCurrency)}`)],
+      tx.feeAmount && ['Comisión', masked(formatearMoneda(tx.feeAmount, tx.fromCurrency))]
+    ]));
+    const footer = create('div', { className: 'modal-actions' });
+    footer.appendChild(create('span', { className: 'modal-actions-spacer' }));
+    footer.appendChild(create('button', { className: 'btn btn-ghost', type: 'button', textContent: 'Cerrar', onClick: () => Modal.hide() }));
+    const settingsButton = create('button', { className: 'btn btn-primary', type: 'button', textContent: 'Administrar transferencias' });
+    on(settingsButton, 'click', () => {
+      Modal.hide();
+      Router.navigate('/settings?section=accounts');
+    });
+    footer.appendChild(settingsButton);
+    Modal.show('Transferencia o conversión', body, { footer });
+  },
+
+  // ---------------------------------------------------------------------------
+  // Filters.
   hasActiveFilters() {
     return Object.values(this.filters).some(v => v !== '');
   },
@@ -1023,12 +957,12 @@ const HomePage = {
     return transactions.filter(tx => {
       if (this.filters.tipo && tx.tipo !== this.filters.tipo) return false;
       if (this.filters.accountId && tx.accountId !== this.filters.accountId && !tx.accountIds?.includes(this.filters.accountId)) return false;
-      if (this.filters.categoryId && tx.categoryId !== this.filters.categoryId) return false;
+      if (this.filters.categoryId && tx.categoryId !== this.filters.categoryId && this.catMap?.[tx.categoryId]?.parentId !== this.filters.categoryId) return false;
       if (this.filters.clasificacion && tx.clasificacion !== this.filters.clasificacion) return false;
       const filteredAmount = tx.isTransfer && this.filters.accountId === tx.toAccountId ? tx.receivedAmount : tx.monto;
       if (this.filters.texto) {
-        const q = this.filters.texto.toLowerCase();
-        if (!tx.titulo.toLowerCase().includes(q)) return false;
+        const q = normalizeText(this.filters.texto);
+        if (!normalizeText(tx.titulo).includes(q)) return false;
       }
       if (this.filters.montoMin && filteredAmount < parseFloat(this.filters.montoMin)) return false;
       if (this.filters.montoMax && filteredAmount > parseFloat(this.filters.montoMax)) return false;
@@ -1039,158 +973,82 @@ const HomePage = {
   },
 
   showFilterModal(categories, transactions) {
-    const form = create('div');
-
-    const tipoGroup = create('div', { className: 'form-group' });
-    tipoGroup.appendChild(create('label', { textContent: 'Tipo' }));
-    const tipoSelect = create('select', { className: 'form-control' });
-    tipoSelect.appendChild(create('option', { value: '', textContent: 'Todos' }));
-    tipoSelect.appendChild(create('option', { value: 'expense', textContent: 'Gasto' }));
-    tipoSelect.appendChild(create('option', { value: 'income', textContent: 'Ingreso' }));
-    tipoSelect.appendChild(create('option', { value: 'refund', textContent: 'Reembolso' }));
-    tipoSelect.appendChild(create('option', { value: 'transfer', textContent: 'Transferencia o conversión' }));
-    tipoSelect.value = this.filters.tipo;
-    tipoGroup.appendChild(tipoSelect);
-    form.appendChild(tipoGroup);
+    const form = create('div', { className: 'form-grid' });
+    const field = (label, control, wide = false) => {
+      const group = create('div', { className: `form-group${wide ? ' is-wide' : ''}` });
+      const id = `filter-${Math.random().toString(36).slice(2, 8)}`;
+      control.id = id;
+      group.appendChild(create('label', { textContent: label, for: id }));
+      group.appendChild(control);
+      form.appendChild(group);
+      return control;
+    };
+    const select = options => {
+      const element = create('select', { className: 'form-control' });
+      options.forEach(([value, label]) => element.appendChild(create('option', { value, textContent: label })));
+      return element;
+    };
 
     const knownAccountMap = new Map();
+    (this.data?.accounts || []).forEach(account => knownAccountMap.set(account.id, { id: account.id, name: account.nombre, currency: account.currency }));
     transactions.forEach(tx => {
-      if (tx.accountId) knownAccountMap.set(tx.accountId, { id: tx.accountId, name: tx.isTransfer ? tx.fromAccountName : tx.accountName, currency: tx.currencyCode });
-      if (tx.isTransfer) knownAccountMap.set(tx.toAccountId, { id: tx.toAccountId, name: tx.toAccountName, currency: tx.toCurrency });
+      if (tx.accountId && !knownAccountMap.has(tx.accountId)) knownAccountMap.set(tx.accountId, { id: tx.accountId, name: tx.isTransfer ? tx.fromAccountName : tx.accountName, currency: tx.currencyCode });
     });
     const knownAccounts = Array.from(knownAccountMap.values());
-    const accountGroup = create('div', { className: 'form-group' });
-    accountGroup.appendChild(create('label', { textContent: 'Cuenta y moneda' }));
-    const accountSelect = create('select', { className: 'form-control' });
-    accountSelect.appendChild(create('option', { value: '', textContent: 'Todas las cuentas' }));
-    knownAccounts.forEach(account => accountSelect.appendChild(create('option', { value: account.id, textContent: `${account.name} (${account.currency})` })));
+    const accountSelect = field('Cuenta', select([['', 'Todas las cuentas'], ...knownAccounts.map(account => [account.id, `${account.name} (${account.currency})`])]), true);
     accountSelect.value = this.filters.accountId;
-    accountGroup.appendChild(accountSelect);
-    form.appendChild(accountGroup);
 
-    const catGroup = create('div', { className: 'form-group' });
-    catGroup.appendChild(create('label', { textContent: 'Categoría' }));
-    const catSelect = create('select', { className: 'form-control' });
-    catSelect.appendChild(create('option', { value: '', textContent: 'Todas' }));
     const parents = categories.filter(c => !c.parentId);
-    const childrenMap = {};
-    categories.forEach(c => {
-      if (c.parentId) {
-        if (!childrenMap[c.parentId]) childrenMap[c.parentId] = [];
-        childrenMap[c.parentId].push(c);
-      }
-    });
+    const categoryOptions = [['', 'Todas']];
     parents.forEach(cat => {
-      catSelect.appendChild(create('option', { value: cat.id, textContent: cat.nombre }));
-      (childrenMap[cat.id] || []).forEach(child => {
-        catSelect.appendChild(create('option', { value: child.id, textContent: `  └ ${child.nombre}` }));
-      });
+      categoryOptions.push([cat.id, cat.nombre]);
+      categories.filter(child => child.parentId === cat.id).forEach(child => categoryOptions.push([child.id, `   ${child.nombre}`]));
     });
+    const catSelect = field('Categoría', select(categoryOptions));
     catSelect.value = this.filters.categoryId;
-    catGroup.appendChild(catSelect);
-    form.appendChild(catGroup);
 
-    const clasifGroup = create('div', { className: 'form-group' });
-    clasifGroup.appendChild(create('label', { textContent: 'Clasificación' }));
-    const clasifSelect = create('select', { className: 'form-control' });
-    clasifSelect.appendChild(create('option', { value: '', textContent: 'Todas' }));
-    clasifSelect.appendChild(create('option', { value: 'fijo', textContent: 'Fijo' }));
-    clasifSelect.appendChild(create('option', { value: 'variable', textContent: 'Variable' }));
+    const clasifSelect = field('Clasificación', select([['', 'Todas'], ['fijo', 'Fijo'], ['variable', 'Variable'], ['A', 'Ingreso A'], ['B', 'Ingreso B'], ['Mixto', 'Ingreso mixto']]));
     clasifSelect.value = this.filters.clasificacion;
-    clasifGroup.appendChild(clasifSelect);
-    form.appendChild(clasifGroup);
 
-    const textGroup = create('div', { className: 'form-group' });
-    textGroup.appendChild(create('label', { textContent: 'Buscar por título' }));
-    const textInput = create('input', {
-      className: 'form-control',
-      type: 'text',
-      placeholder: 'Texto a buscar...',
-      value: this.filters.texto
-    });
-    textGroup.appendChild(textInput);
-    form.appendChild(textGroup);
+    const minInput = field('Monto mínimo', create('input', { className: 'form-control', type: 'number', step: '0.01', min: '0', placeholder: '0', inputmode: 'decimal' }));
+    minInput.value = this.filters.montoMin;
+    const maxInput = field('Monto máximo', create('input', { className: 'form-control', type: 'number', step: '0.01', min: '0', placeholder: 'Sin límite', inputmode: 'decimal' }));
+    maxInput.value = this.filters.montoMax;
+    const fdInput = field('Desde', create('input', { className: 'form-control', type: 'date' }));
+    fdInput.value = this.filters.fechaDesde;
+    const fhInput = field('Hasta', create('input', { className: 'form-control', type: 'date' }));
+    fhInput.value = this.filters.fechaHasta;
 
-    const montoRow = create('div', { style: { display: 'flex', gap: '8px' } });
-    const minGroup = create('div', { className: 'form-group', style: { flex: 1 } });
-    minGroup.appendChild(create('label', { textContent: 'Monto mínimo' }));
-    const minInput = create('input', {
-      className: 'form-control',
-      type: 'number',
-      step: '0.01',
-      min: '0',
-      placeholder: '0',
-      value: this.filters.montoMin
-    });
-    minGroup.appendChild(minInput);
-    montoRow.appendChild(minGroup);
-    const maxGroup = create('div', { className: 'form-group', style: { flex: 1 } });
-    maxGroup.appendChild(create('label', { textContent: 'Monto máximo' }));
-    const maxInput = create('input', {
-      className: 'form-control',
-      type: 'number',
-      step: '0.01',
-      min: '0',
-      placeholder: 'Sin límite',
-      value: this.filters.montoMax
-    });
-    maxGroup.appendChild(maxInput);
-    montoRow.appendChild(maxGroup);
-    form.appendChild(montoRow);
-
-    const fechaRow = create('div', { style: { display: 'flex', gap: '8px' } });
-    const fdGroup = create('div', { className: 'form-group', style: { flex: 1 } });
-    fdGroup.appendChild(create('label', { textContent: 'Desde' }));
-    const fdInput = create('input', {
-      className: 'form-control',
-      type: 'date',
-      value: this.filters.fechaDesde
-    });
-    fdGroup.appendChild(fdInput);
-    fechaRow.appendChild(fdGroup);
-    const fhGroup = create('div', { className: 'form-group', style: { flex: 1 } });
-    fhGroup.appendChild(create('label', { textContent: 'Hasta' }));
-    const fhInput = create('input', {
-      className: 'form-control',
-      type: 'date',
-      value: this.filters.fechaHasta
-    });
-    fhGroup.appendChild(fhInput);
-    fechaRow.appendChild(fhGroup);
-    form.appendChild(fechaRow);
-
-    const footer = create('div', { style: { display: 'flex', gap: '8px' } });
+    const footer = create('div', { className: 'modal-actions' });
     footer.appendChild(create('button', {
-      className: 'btn btn-ghost',
-      textContent: 'Limpiar',
+      className: 'btn btn-ghost', type: 'button', textContent: 'Limpiar',
       onClick: () => {
-        this.filters = { tipo: '', accountId: '', categoryId: '', clasificacion: '', texto: '', montoMin: '', montoMax: '', fechaDesde: '', fechaHasta: '' };
         Modal.hide();
-        this.render({ month: this.currentMonth });
+        this.clearFilters();
       }
     }));
+    footer.appendChild(create('span', { className: 'modal-actions-spacer' }));
     footer.appendChild(create('button', {
-      className: 'btn btn-primary',
-      textContent: 'Aplicar',
+      className: 'btn btn-primary', type: 'button', textContent: 'Aplicar filtros',
       onClick: () => {
         if ((minInput.value || maxInput.value) && !accountSelect.value && new Set(knownAccounts.map(account => account.currency)).size > 1) {
           showToast('Elegí una cuenta para filtrar importes de una sola moneda', 'error');
           return;
         }
-        this.filters.tipo = tipoSelect.value;
-        this.filters.accountId = accountSelect.value;
-        this.filters.categoryId = catSelect.value;
-        this.filters.clasificacion = clasifSelect.value;
-        this.filters.texto = textInput.value.trim();
-        this.filters.montoMin = minInput.value;
-        this.filters.montoMax = maxInput.value;
-        this.filters.fechaDesde = fdInput.value;
-        this.filters.fechaHasta = fhInput.value;
+        Object.assign(this.filters, {
+          accountId: accountSelect.value,
+          categoryId: catSelect.value,
+          clasificacion: clasifSelect.value,
+          montoMin: minInput.value,
+          montoMax: maxInput.value,
+          fechaDesde: fdInput.value,
+          fechaHasta: fhInput.value
+        });
         Modal.hide();
-        this.render({ month: this.currentMonth });
+        this.syncFilterUI();
       }
     }));
 
-    Modal.show('Filtrar transacciones', form, { footer });
+    Modal.show('Filtrar movimientos', form, { footer });
   }
 };

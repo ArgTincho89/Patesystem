@@ -1,35 +1,70 @@
+/* Flujo: navy depth, teal current. Coral marks money going out, butter marks refunds and alerts. */
 :root {
-  --bg-primary: #1a1a2e;
-  --bg-secondary: #16213e;
-  --bg-card: #0f3460;
-  --bg-input: #1a1a3e;
-  --bg-hover: #1a2744;
+  --abyss: #0D0F22;
+  --ink: #12142A;
+  --surface: #181C38;
+  --raised: #1F2547;
+  --raised-2: #2A3060;
+  --glass: rgba(27, 32, 64, 0.78);
+  --glass-strong: rgba(22, 26, 52, 0.95);
 
-  --text-primary: #e8e8e8;
-  --text-secondary: #a0a0b0;
-  --text-muted: #6c6c7c;
+  --text: #ECEEF8;
+  --text-2: #A6ABCB;
+  --text-3: #8086AA;
 
-  --accent: #4ECDC4;
-  --accent-hover: #3dbdb5;
-  --accent-light: rgba(78, 205, 196, 0.15);
+  --teal: #4ECDC4;
+  --teal-2: #86E0D9;
+  --teal-ink: #062A28;
+  --teal-soft: rgba(78, 205, 196, 0.13);
+  --coral: #FF6B6B;
+  --coral-2: #FF8F8F;
+  --coral-soft: rgba(255, 107, 107, 0.12);
+  --butter: #FFE66D;
+  --butter-soft: rgba(255, 230, 109, 0.12);
+  --lilac: #8A90C9;
 
-  --danger: #FF6B6B;
-  --danger-hover: #e55a5a;
-  --success: #4ECDC4;
-  --warning: #FFE66D;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.12);
+  --fill: rgba(255, 255, 255, 0.04);
+  --fill-hover: rgba(255, 255, 255, 0.075);
 
-  --income-color: #4ECDC4;
-  --expense-color: #FF6B6B;
-  --refund-color: #FFE66D;
+  /* Legacy names still referenced by inline styles. */
+  --bg-primary: var(--ink);
+  --bg-secondary: var(--surface);
+  --bg-card: var(--raised);
+  --bg-input: rgba(8, 10, 28, 0.45);
+  --bg-hover: var(--fill-hover);
+  --text-primary: var(--text);
+  --text-secondary: var(--text-2);
+  --text-muted: var(--text-3);
+  --accent: var(--teal);
+  --danger: var(--coral);
+  --success: var(--teal);
+  --warning: var(--butter);
+  --income-color: var(--teal);
+  --expense-color: var(--coral);
+  --refund-color: var(--butter);
+  /* Amounts by movement type. */
+  --expense: #FF6B6B;
+  --income: #4ECDC4;
+  --refund: #FFD166;
+  --transfer: var(--text-2);
+  --border: var(--line);
 
-  --border: #2a2a4a;
-  --shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-  --shadow-lg: 0 4px 16px rgba(0, 0, 0, 0.4);
+  --font-display: 'Bricolage Grotesque', 'Hanken Grotesk', system-ui, sans-serif;
+  --font-body: 'Hanken Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-xs: 0.75rem;
+  --font-sm: 0.875rem;
+  --font-base: 1rem;
+  --font-md: 1.125rem;
+  --font-lg: 1.3125rem;
+  --font-xl: 1.625rem;
 
-  --radius-sm: 6px;
-  --radius: 10px;
-  --radius-lg: 16px;
-  --radius-full: 50%;
+  --r-xs: 6px;
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 20px;
+  --r-xl: 28px;
 
   --space-xs: 4px;
   --space-sm: 8px;
@@ -37,19 +72,22 @@
   --space-lg: 24px;
   --space-xl: 32px;
 
-  --font-xs: 0.7rem;
-  --font-sm: 0.85rem;
-  --font-base: 1rem;
-  --font-md: 1.1rem;
-  --font-lg: 1.3rem;
-  --font-xl: 1.6rem;
-  --font-2xl: 2rem;
-
-  --navbar-height: 64px;
-  --desktop-nav-width: 88px;
-  --header-height: 56px;
-  --touch-min: 44px;
+  --side-w: 252px;
+  --page-max: 1120px;
+  --gutter: 16px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 
-  --transition: 0.2s ease;
+  --shadow-float: 0 24px 60px -18px rgba(3, 4, 14, 0.75), 0 2px 8px rgba(3, 4, 14, 0.35);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.32, 0.5, 1);
+
+  --noise: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .6 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+@media (min-width: 640px) {
+  :root { --gutter: 28px; }
+}
+
+@media (min-width: 1024px) {
+  :root { --gutter: 48px; }
 }

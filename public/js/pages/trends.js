@@ -1,379 +1,233 @@
 const EstadisticasPage = {
   selectedCategory: null,
   period: '6m',
-  currentMonth: null,
 
   async render(params) {
     const content = $('#page-content');
-    const navbar = $('#navbar');
-    navbar.style.display = '';
-    content.style.paddingBottom = '';
-
-    this.currentMonth = params?.month || getCurrentMonth();
     if (params?.category) this.selectedCategory = params.category;
     if (params?.period) this.period = params.period;
-
-    const savedScroll = params?._keepScroll ? window.scrollY : 0;
-
-    if (!params?._keepScroll) {
-      content.innerHTML = '';
-      this.buildShell(content);
+    if (!content.querySelector('.page-trends')) {
+      content.innerHTML = '<div class="page page-trends is-loading" aria-busy="true"><div class="page-head"><div class="skeleton skeleton-title"></div></div><div class="skeleton skeleton-hero"></div></div>';
     }
-
-    await this.refreshData(content, savedScroll);
+    await this.refresh(content);
   },
 
-  buildShell(content) {
-    content.innerHTML = '';
-
-    const title = create('h2', {
-      textContent: 'Estadísticas',
-      style: { fontSize: 'var(--font-xl)', fontWeight: '700', marginBottom: '16px' }
-    });
-    content.appendChild(title);
-
-    this._monthNavContainer = create('div');
-    content.appendChild(this._monthNavContainer);
-
-    this._dataSection = create('div', { className: 'page-content-fade' });
-    content.appendChild(this._dataSection);
-
-    const trendDivider = create('div', { className: 'trend-divider', style: { margin: '24px 0 16px', borderTop: '1px solid var(--border)', paddingTop: '16px' } });
-    trendDivider.appendChild(create('h3', { textContent: 'Tendencias', style: { fontSize: 'var(--font-lg)', marginBottom: '12px' } }));
-    content.appendChild(trendDivider);
-
-    this._periodContainer = create('div');
-    content.appendChild(this._periodContainer);
-
-    this._filterContainer = create('div', { className: 'trend-filters' });
-    content.appendChild(this._filterContainer);
-
-    this._trendsSection = create('div', { className: 'page-content-fade' });
-    content.appendChild(this._trendsSection);
-
-    const monthNav = createMonthSelector(this.currentMonth, async (newMonth) => {
-      this.currentMonth = newMonth;
-      const monthLabel = this._monthNavContainer.querySelector('.month-nav h2');
-      if (monthLabel) monthLabel.textContent = formatMonth(newMonth);
-      this._dataSection.classList.remove('visible');
-      this._trendsSection.classList.remove('visible');
-      await this.refreshData($('#page-content'), window.scrollY);
-    }, { allowFuture: true });
-    this._monthNavContainer.appendChild(monthNav);
-
-    this.buildPeriodSelector();
+  months() {
+    return this.period === '3m' ? 3 : this.period === '12m' ? 12 : 6;
   },
 
-  buildPeriodSelector() {
-    this._periodContainer.innerHTML = '';
-    const periodSelector = create('div', { className: 'period-selector' });
-    [
-      { value: '3m', label: '3 meses' },
-      { value: '6m', label: '6 meses' },
-      { value: '12m', label: '12 meses' }
-    ].forEach(p => {
-      const btn = create('button', {
-        className: `period-btn ${this.period === p.value ? 'active' : ''}`,
-        textContent: p.label
-      });
-      on(btn, 'click', async () => {
-        if (this.period === p.value) return;
-        this.period = p.value;
-        this.buildPeriodSelector();
-        this._trendsSection.classList.remove('visible');
-        const scrollY = window.scrollY;
-        await this.refreshData($('#page-content'), scrollY);
-      });
-      periodSelector.appendChild(btn);
-    });
-    this._periodContainer.appendChild(periodSelector);
-  },
-
-  buildFilterButtons(categories) {
-    this._filterContainer.innerHTML = '';
-    const allBtn = create('button', {
-      className: `trend-filter-btn ${!this.selectedCategory ? 'active' : ''}`,
-      textContent: 'Todas'
-    });
-    on(allBtn, 'click', async () => {
-      if (!this.selectedCategory) return;
-      this.selectedCategory = null;
-      this.buildFilterButtons(categories);
-      this._trendsSection.classList.remove('visible');
-      const scrollY = window.scrollY;
-      await this.refreshData($('#page-content'), scrollY);
-    });
-    this._filterContainer.appendChild(allBtn);
-
-    categories.forEach(cat => {
-      const btn = create('button', {
-        className: `trend-filter-btn ${this.selectedCategory === cat.id ? 'active' : ''}`,
-        textContent: cat.nombre
-      });
-      on(btn, 'click', async () => {
-        if (this.selectedCategory === cat.id) return;
-        this.selectedCategory = cat.id;
-        this.buildFilterButtons(categories);
-        this._trendsSection.classList.remove('visible');
-        const scrollY = window.scrollY;
-        await this.refreshData($('#page-content'), scrollY);
-      });
-      this._filterContainer.appendChild(btn);
-    });
-  },
-
-  async refreshData(content, savedScroll) {
+  async refresh(content) {
+    const key = `${this.period}:${this.selectedCategory || ''}`;
+    this.requestKey = key;
     try {
-      const [summary, trends, categories] = await Promise.all([
-        API.summary.get(this.currentMonth),
-        this.fetchTrends(),
-        API.categories.list()
+      const to = getCurrentMonth();
+      const from = addMonths(to, -(this.months() - 1));
+      const [trends, categories, settings] = await Promise.all([
+        API.trends.get(from, to, this.selectedCategory),
+        API.categories.list(),
+        API.accounts.settings().catch(() => ({ appCurrency: localStorage.getItem('pate_app_currency') || 'EUR' }))
       ]);
-
-      this.buildFilterButtons(categories);
-      this.renderDataSection(summary, trends);
-
-      if (savedScroll) {
-        requestAnimationFrame(() => window.scrollTo(0, savedScroll));
-      }
+      if (this.requestKey !== key) return;
+      this.renderContent(content, trends, categories, settings.appCurrency || 'EUR');
     } catch (err) {
-      this._dataSection.innerHTML = `<div class="empty-state"><p>Error: ${err.message}</p></div>`;
+      content.replaceChildren(HomePage.errorState(err.message));
     }
   },
 
-  async fetchTrends() {
-    let fromMonth;
-    switch (this.period) {
-      case '3m': fromMonth = addMonths(getCurrentMonth(), -2); break;
-      case '6m': fromMonth = addMonths(getCurrentMonth(), -5); break;
-      case '12m': fromMonth = addMonths(getCurrentMonth(), -11); break;
-      default: fromMonth = addMonths(getCurrentMonth(), -5);
-    }
-    return API.trends.get(fromMonth, getCurrentMonth(), this.selectedCategory);
+  monthLabels(trends, style = 'short') {
+    return trends.monthlyData.map(item => {
+      const [year, month] = item.month.split('-').map(Number);
+      const raw = new Date(year, month - 1).toLocaleDateString(localStorage.getItem('pate_locale') || 'es-AR', style === 'short' ? { month: 'short' } : { month: 'long', year: 'numeric' });
+      const clean = raw.replace('.', '');
+      return clean.charAt(0).toUpperCase() + clean.slice(1);
+    });
   },
 
-  renderDataSection(summary, trends) {
-    this._dataSection.innerHTML = '';
+  renderContent(content, trends, categories, currency) {
+    const page = create('div', { className: 'page page-trends' });
+    const head = create('header', { className: 'page-head' });
+    const titleBlock = create('div');
+    titleBlock.appendChild(create('h1', { className: 'page-title', textContent: 'Análisis' }));
+    titleBlock.appendChild(create('p', { className: 'page-sub', textContent: 'Cómo evolucionan tus ingresos, gastos y ahorro mes a mes.' }));
+    head.appendChild(titleBlock);
+    const periods = create('div', { className: 'segmented', role: 'group', 'aria-label': 'Período' });
+    [['3m', '3 meses'], ['6m', '6 meses'], ['12m', '12 meses']].forEach(([value, label]) => {
+      const button = create('button', { type: 'button', className: 'segmented-option', textContent: label, 'aria-pressed': String(this.period === value) });
+      on(button, 'click', () => {
+        if (this.period === value) return;
+        this.period = value;
+        $$('.segmented-option', periods).forEach(option => option.setAttribute('aria-pressed', String(option === button)));
+        this.refresh(content);
+      });
+      periods.appendChild(button);
+    });
+    head.appendChild(periods);
+    page.appendChild(head);
 
-    if (summary.porCategoria.length > 0 || summary.ingresos > 0) {
-      this.renderMonthOverviewInto(this._dataSection, summary);
+    const filter = create('div', { className: 'chip-scroll', role: 'group', 'aria-label': 'Filtrar por categoría' });
+    const chipButton = (id, label, color) => {
+      const button = create('button', { type: 'button', className: 'filter-chip', 'aria-pressed': String((this.selectedCategory || null) === id) });
+      if (color) button.appendChild(create('i', { style: { background: color } }));
+      button.appendChild(document.createTextNode(label));
+      on(button, 'click', () => {
+        if ((this.selectedCategory || null) === id) return;
+        this.selectedCategory = id;
+        $$('.filter-chip', filter).forEach(chip => chip.setAttribute('aria-pressed', String(chip === button)));
+        this.refresh(content);
+      });
+      filter.appendChild(button);
+    };
+    chipButton(null, 'Todas las categorías');
+    categories.filter(cat => !cat.parentId).forEach(cat => chipButton(cat.id, cat.nombre, cat.color));
+    page.appendChild(filter);
 
-      if (summary.porCategoria.length > 0) {
-        const chartCats = summary.porCategoria.filter(c => !c.parentId && c.neto > 0);
+    if (!trends.monthlyData.length) {
+      const empty = create('div', { className: 'empty-state' });
+      empty.innerHTML = `${icon('trends', 28)}<p class="empty-state-title">No hay datos en este período</p><p class="empty-state-text">Cuando registres movimientos, acá vas a ver su evolución.</p>`;
+      page.appendChild(empty);
+      Motion.swap(content, page);
+      return;
+    }
 
-        if (chartCats.length > 0) {
-          const catCard = create('div', { className: 'chart-container' });
-          catCard.appendChild(create('div', { className: 'chart-title', textContent: 'Distribución del mes' }));
+    const labels = this.monthLabels(trends);
+    const longLabels = this.monthLabels(trends, 'long');
+    const money = value => Viz.moneyCompact(value, currency);
+    const exact = value => HomePage.money(value, currency);
+    const data = trends.monthlyData;
 
-          const donutWrapper = create('div', { style: { display: 'flex', justifyContent: 'center' } });
-          const donutCanvas = create('canvas', {
-            className: 'chart-canvas',
-            role: 'img',
-            'aria-label': 'Gráfico de distribución de gastos del mes por categoría'
-          });
-          donutWrapper.appendChild(donutCanvas);
-          catCard.appendChild(donutWrapper);
+    // Highlights: averages over the period in plain words.
+    const avg = key => Math.round(data.reduce((sum, item) => sum + (item[key] || 0), 0) / data.length);
+    const best = data.reduce((top, item) => (item.ahorro > top.ahorro ? item : top), data[0]);
+    const bestLabel = longLabels[data.indexOf(best)];
+    const strip = create('section', { className: 'result-strip is-trends', 'aria-label': 'Promedios del período' });
+    [
+      ['Ingreso promedio', avg('ingresos'), 'income'],
+      ['Gasto promedio', avg('gastosNetos'), 'expense'],
+      ['Ahorro promedio', avg('ahorro'), SummaryPage.savingKind(avg('ahorro'))]
+    ].forEach(([label, value, kind]) => {
+      const figure = create('div', { className: `result-figure is-${kind}${label === 'Ahorro promedio' ? ' is-total' : ''}` });
+      figure.appendChild(create('span', { className: 'result-label', textContent: label }));
+      figure.appendChild(create('span', { className: 'result-value', textContent: `${value < 0 ? '−' : ''}${exact(Math.abs(value))}` }));
+      strip.appendChild(figure);
+    });
+    strip.appendChild(create('p', { className: 'result-caption is-wide', textContent: `Tu mejor mes fue ${bestLabel}, con ${exact(best.ahorro)} de ahorro.` }));
+    page.appendChild(strip);
 
-          const catLegend = create('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '10px', marginTop: '12px', justifyContent: 'center' } });
-          chartCats.forEach(cat => {
-            catLegend.appendChild(create('div', {
-              className: 'category-badge',
-              innerHTML: `<span class="category-dot" style="background:${cat.color || '#6c6c7c'}"></span>${cat.nombre}: ${formatearEuro(cat.neto)}`
-            }));
-          });
-          catCard.appendChild(catLegend);
-          this._dataSection.appendChild(catCard);
+    const flowPanel = this.panel('Ingresos y gastos', 'Barras por mes; la línea marca lo que te quedó.');
+    page.appendChild(flowPanel.panel);
+    flowPanel.panel.appendChild(Viz.legend([
+      { label: 'Ingresos', color: '#4ECDC4' }, { label: 'Gastos netos', color: '#FF6B6B' }, { label: 'Ahorro', color: '#FFE66D' }
+    ]));
+    Viz.barChart(flowPanel.chart, {
+      key: 'trends-flow',
+      labels, tipLabels: longLabels,
+      series: [
+        { label: 'Ingresos', color: '#4ECDC4', data: data.map(item => item.ingresos) },
+        { label: 'Gastos netos', color: '#FF6B6B', data: data.map(item => item.gastosNetos) }
+      ],
+      line: { label: 'Ahorro', color: '#FFE66D', data: data.map(item => item.ahorro) },
+      format: (value, full) => (full ? exact(value) : money(value)),
+      height: 260,
+      ariaLabel: 'Ingresos y gastos netos por mes, con el ahorro como línea'
+    });
 
-          const segments = chartCats.map(cat => ({
-            value: cat.neto,
-            color: cat.color || '#6c6c7c',
-            label: cat.nombre
-          }));
-          requestAnimationFrame(() => {
-            Charts.drawDonut(donutCanvas, segments, 200);
-          });
-        }
-      }
-    } else {
-      this._dataSection.appendChild(create('div', {
-        className: 'empty-state',
-        innerHTML: '<div class="empty-state-icon">📊</div><p class="empty-state-text">No hay datos este mes</p>'
+    const savingsPanel = this.panel('Ahorro mensual', 'Lo que quedó cada mes después de los gastos.');
+    page.appendChild(savingsPanel.panel);
+    Viz.lineChart(savingsPanel.chart, {
+      key: 'trends-savings',
+      labels, tipLabel: i => longLabels[i],
+      series: [{ label: 'Ahorro', color: '#4ECDC4', data: data.map(item => item.ahorro), area: true }],
+      format: (value, full) => (full ? exact(value) : money(value)),
+      height: 220,
+      ariaLabel: 'Ahorro por mes'
+    });
+
+    // A selected parent category is drawn from the monthly breakdown, so its
+    // subcategories count too: one line for the total and one per subcategory.
+    let ranked = [];
+    const selected = this.selectedCategory ? categories.find(cat => cat.id === this.selectedCategory) : null;
+    if (selected) {
+      const netOf = (item, match) => (item.porCategoria || []).filter(match).reduce((sum, entry) => sum + (entry.neto || 0), 0);
+      const totalLine = {
+        id: selected.id,
+        nombre: `${selected.nombre} en total`,
+        months: data.map(item => ({ neto: netOf(item, entry => entry.categoryId === selected.id || entry.parentId === selected.id) }))
+      };
+      const childLines = categories.filter(cat => cat.parentId === selected.id).map(child => ({
+        id: child.id,
+        nombre: child.nombre,
+        months: data.map(item => ({ neto: netOf(item, entry => entry.categoryId === child.id) }))
       }));
+      ranked = [totalLine, ...childLines]
+        .map(item => ({ ...item, total: item.months.reduce((sum, m) => sum + (m.neto || 0), 0) }))
+        .filter((item, index) => index === 0 || item.total > 0)
+        .slice(0, 5);
+      if (!ranked[0].total) ranked = [];
+    } else {
+      const catIds = Object.keys(trends.categoryTrends || {});
+      ranked = catIds.map(id => ({ id, ...trends.categoryTrends[id], total: trends.categoryTrends[id].months.reduce((sum, m) => sum + (m.neto || 0), 0) }))
+        .filter(item => item.total > 0)
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 5);
     }
-
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        this._dataSection.classList.add('visible');
-      });
-    });
-
-    this.renderTrendsInto(this._trendsSection, trends);
-  },
-
-  renderMonthOverviewInto(target, summary) {
-    const monthCard = create('div', { className: 'chart-container' });
-    monthCard.dataset.favoriteType = 'month-overview';
-    monthCard.dataset.favoriteKey = 'month-overview';
-    monthCard.dataset.favoriteLabel = 'Resumen del mes';
-    monthCard.appendChild(create('div', { className: 'chart-title', textContent: 'Resumen del mes' }));
-
-    const monthChartWrapper = create('div');
-    const monthCanvas = create('canvas', { role: 'img', 'aria-label': 'Gráfico de gastos, ingresos y reembolsos del mes' });
-    monthChartWrapper.appendChild(monthCanvas);
-    monthCard.appendChild(monthChartWrapper);
-
-    const legend = create('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '12px', justifyContent: 'center' } });
-    if (summary.ingresos > 0) {
-      legend.appendChild(create('div', { className: 'category-badge', innerHTML: `<span class="category-dot" style="background:var(--income-color)"></span>Ingresos: ${formatearEuro(summary.ingresos)}` }));
-    }
-    if (summary.gastosNetos > 0) {
-      legend.appendChild(create('div', { className: 'category-badge', innerHTML: `<span class="category-dot" style="background:var(--expense-color)"></span>Gastos: ${formatearEuro(summary.gastosNetos)}` }));
-    }
-    if (summary.reembolsos > 0) {
-      legend.appendChild(create('div', { className: 'category-badge', innerHTML: `<span class="category-dot" style="background:var(--refund-color)"></span>Reembolsos: ${formatearEuro(summary.reembolsos)}` }));
-    }
-    const savingsColor = summary.ahorro >= 0 ? 'var(--success)' : 'var(--danger)';
-    legend.appendChild(create('div', { className: 'category-badge', innerHTML: `<span class="category-dot" style="background:${savingsColor}"></span>Ahorro: ${formatearEuro(summary.ahorro)}` }));
-    monthCard.appendChild(legend);
-
-    const barLabels = ['Gastos', 'Ingresos', 'Reembolsos'];
-    const barData = [summary.gastosNetos, summary.ingresos, summary.reembolsos];
-    const barColors = ['#FF6B6B', '#4ECDC4', '#FFE66D'];
-    requestAnimationFrame(() => {
-      Charts.drawBarChart(monthCanvas, barData.map((value, index) => ({
-        value: Math.abs(value),
-        color: barColors[index],
-        label: barLabels[index]
-      })), { height: 180 });
-    });
-
-    const savingsSign = summary.ahorro >= 0 ? '+' : '';
-    const savingsStat = create('div', {
-      className: 'category-badge',
-      style: { justifyContent: 'center', marginTop: '12px', fontSize: 'var(--font-md)', fontWeight: '700', color: savingsColor }
-    });
-    savingsStat.innerHTML = `Ahorro: ${savingsSign}${formatearEuro(summary.ahorro)}`;
-    monthCard.appendChild(savingsStat);
-    target.appendChild(monthCard);
-    return monthCard;
-  },
-
-  renderTrendsInto(target, trends) {
-    target.replaceChildren();
-
-    if (trends.monthlyData.length > 0) {
-      const ahorroCard = create('div', { className: 'chart-container' });
-      ahorroCard.dataset.favoriteType = 'trend-savings';
-      ahorroCard.dataset.favoriteKey = 'trend-savings';
-      ahorroCard.dataset.favoriteLabel = 'Evolución del ahorro';
-      ahorroCard.appendChild(create('div', { className: 'chart-title', textContent: 'Evolución del ahorro' }));
-      const ahorroWrapper = create('div');
-      const ahorroCanvas = create('canvas', { role: 'img', 'aria-label': 'Evolución mensual del ahorro' });
-      ahorroWrapper.appendChild(ahorroCanvas);
-      ahorroCard.appendChild(ahorroWrapper);
-      target.appendChild(ahorroCard);
-
-      const labels = trends.monthlyData.map(d => {
-        const [y, m] = d.month.split('-');
-        const date = new Date(parseInt(y), parseInt(m) - 1);
-        return date.toLocaleDateString('es-ES', { month: 'short' });
-      });
-
-      const ahorroData = trends.monthlyData.map(d => d.ahorro);
-
-      requestAnimationFrame(() => {
-        Charts.drawLineChart(ahorroCanvas, [{
-          data: ahorroData,
-          color: '#4ECDC4',
-          label: 'Ahorro'
-        }], labels, { height: 200 });
-      });
-
-      const catIds = Object.keys(trends.categoryTrends);
-      if (catIds.length > 0) {
-        const catCard = create('div', { className: 'chart-container' });
-        catCard.dataset.favoriteType = 'trend-category';
-        catCard.dataset.favoriteKey = 'trend-category';
-        catCard.dataset.favoriteLabel = 'Evolución por categoría';
-        catCard.appendChild(create('div', { className: 'chart-title', textContent: 'Evolución por categoría' }));
-        const catWrapper = create('div');
-        const catCanvas = create('canvas', { role: 'img', 'aria-label': 'Evolución mensual de gastos por categoría' });
-        catWrapper.appendChild(catCanvas);
-        catCard.appendChild(catWrapper);
-
-        const catLegend = create('div', {
-          style: { display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '12px', justifyContent: 'center' }
-        });
-
-        const datasets = catIds.map(catId => {
-          const trend = trends.categoryTrends[catId];
-          catLegend.appendChild(create('div', {
-            className: 'category-badge',
-            innerHTML: `<span class="category-dot" style="background:${trend.color || '#6c6c7c'}"></span>${trend.nombre}`
-          }));
-          return {
-            data: trend.months.map(m => m.neto),
-            color: trend.color || '#6c6c7c',
-            label: trend.nombre
-          };
-        });
-
-        catCard.appendChild(catLegend);
-        target.appendChild(catCard);
-
-        requestAnimationFrame(() => {
-          Charts.drawLineChart(catCanvas, datasets, labels, { height: 220 });
+    {
+      const palette = ['#FF6B6B', '#4ECDC4', '#FFE66D', '#AA96DA', '#85C1E9'];
+      if (ranked.length) {
+        const catPanel = this.panel(this.selectedCategory ? 'Evolución de la categoría' : 'Categorías con más gasto', selected ? 'Gasto neto por mes, en total y por subcategoría.' : 'Las cinco con mayor gasto en el período.');
+        page.appendChild(catPanel.panel);
+        const series = ranked.map((item, index) => ({ label: item.nombre, color: palette[index % palette.length], data: item.months.map(m => m.neto || 0) }));
+        catPanel.panel.appendChild(Viz.legend(series));
+        Viz.lineChart(catPanel.chart, {
+          key: 'trends-categories',
+          labels, tipLabel: i => longLabels[i], series,
+          format: (value, full) => (full ? exact(value) : money(value)),
+          height: 240,
+          ariaLabel: 'Gasto por categoría y mes'
         });
       }
-
-      const incomeCard = create('div', { className: 'chart-container' });
-      incomeCard.dataset.favoriteType = 'trend-income-ab';
-      incomeCard.dataset.favoriteKey = 'trend-income-ab';
-      incomeCard.dataset.favoriteLabel = 'Evolución porcentual A vs B';
-      incomeCard.appendChild(create('div', { className: 'chart-title', textContent: 'Evolución porcentual A vs B' }));
-      const incomeCanvas = create('canvas', { role: 'img', 'aria-label': 'Evolución porcentual mensual de ingresos A y B' });
-      const incomeWrapper = create('div');
-      incomeWrapper.appendChild(incomeCanvas);
-      incomeCard.appendChild(incomeWrapper);
-      const incomeLegend = create('div', { className: 'fv-legend' });
-      incomeLegend.appendChild(create('div', { className: 'category-badge', innerHTML: '<span class="category-dot" style="background:#4ECDC4"></span>A' }));
-      incomeLegend.appendChild(create('div', { className: 'category-badge', innerHTML: '<span class="category-dot" style="background:#FF6B6B"></span>B' }));
-      incomeCard.appendChild(incomeLegend);
-      target.appendChild(incomeCard);
-      requestAnimationFrame(() => Charts.drawLineChart(incomeCanvas, [
-        { data: trends.monthlyData.map(d => d.porcentajeA), color: '#4ECDC4', label: 'A' },
-        { data: trends.monthlyData.map(d => d.porcentajeB), color: '#FF6B6B', label: 'B' }
-      ], labels, { height: 200, valueFormatter: value => `${value.toFixed(0)}%` }));
-
-      const ivaCard = create('div', { className: 'chart-container' });
-      ivaCard.dataset.favoriteType = 'trend-iva';
-      ivaCard.dataset.favoriteKey = 'trend-iva';
-      ivaCard.dataset.favoriteLabel = 'IVA acumulado por mes';
-      ivaCard.appendChild(create('div', { className: 'chart-title', textContent: 'IVA acumulado por mes' }));
-      const ivaWrapper = create('div');
-      const ivaCanvas = create('canvas', { role: 'img', 'aria-label': 'IVA acumulado en cada mes del período' });
-      ivaWrapper.appendChild(ivaCanvas);
-      ivaCard.appendChild(ivaWrapper);
-      const ivaLegend = create('div', { className: 'fv-legend' });
-      ivaLegend.appendChild(create('div', { className: 'category-badge', innerHTML: '<span class="category-dot" style="background:#FFE66D"></span>IVA acumulado' }));
-      ivaCard.appendChild(ivaLegend);
-      target.appendChild(ivaCard);
-      requestAnimationFrame(() => Charts.drawBarChart(ivaCanvas, trends.monthlyData.map((d, i) => ({
-        value: d.ivaAcumulado || 0,
-        color: '#FFE66D',
-        label: labels[i]
-      })), { height: 180, seriesLabel: 'IVA acumulado' }));
-    } else {
-      target.appendChild(create('div', {
-        className: 'empty-state',
-        innerHTML: '<div class="empty-state-icon">📈</div><p class="empty-state-text">No hay datos en este período</p>'
-      }));
     }
 
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        target.classList.add('visible');
-      });
+    const pair = create('div', { className: 'split-pair' });
+    const abPanel = this.panel('Ingresos A y B', 'Proporción de cada clasificación por mes.');
+    pair.appendChild(abPanel.panel);
+    abPanel.panel.appendChild(Viz.legend([{ label: 'A', color: '#4ECDC4' }, { label: 'B', color: '#A7E9E4' }]));
+    Viz.barChart(abPanel.chart, {
+      key: 'trends-ab',
+      labels, tipLabels: longLabels, stacked: true, fixedMax: 100,
+      series: [
+        { label: 'A', color: '#4ECDC4', data: data.map(item => item.porcentajeA || 0) },
+        { label: 'B', color: '#A7E9E4', data: data.map(item => item.porcentajeB || 0) }
+      ],
+      format: Viz.formatPercent,
+      height: 200,
+      ariaLabel: 'Porcentaje de ingresos A y B por mes'
     });
+    const ivaPanel = this.panel('IVA acumulado', 'IVA de los ingresos A y mixtos de cada mes.');
+    pair.appendChild(ivaPanel.panel);
+    const ivaData = data.map(item => item.ivaAcumulado || 0);
+    if (!ivaData.some(value => value > 0)) {
+      ivaPanel.chart.replaceWith(create('p', { className: 'calm-note is-neutral', textContent: 'No hay IVA registrado en este período.' }));
+    } else Viz.barChart(ivaPanel.chart, {
+      key: 'trends-iva',
+      labels, tipLabels: longLabels,
+      series: [{ label: 'IVA acumulado', color: '#FFE66D', data: ivaData }],
+      format: (value, full) => (full ? exact(value) : money(value)),
+      height: 200,
+      ariaLabel: 'IVA acumulado por mes'
+    });
+    page.appendChild(pair);
+
+    Motion.swap(content, page);
+  },
+
+  panel(title, description) {
+    const panel = create('section', { className: 'panel' });
+    const head = create('div', { className: 'section-head is-stacked' });
+    head.appendChild(create('h2', { className: 'section-title', textContent: title }));
+    if (description) head.appendChild(create('p', { className: 'panel-text', textContent: description }));
+    panel.appendChild(head);
+    const chart = create('div', { className: 'chart-box' });
+    panel.appendChild(chart);
+    return { panel, chart };
   }
 };
