@@ -1,3 +1,5 @@
+**Español** | [English](README.en.md)
+
 # PateSystem
 
 Herramienta de finanzas personales multiusuario. PWA instalable.
