@@ -1031,3 +1031,7 @@ const Viz = {
     return list;
   }
 };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = Viz;
+}

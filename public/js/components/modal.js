@@ -87,3 +87,7 @@ const Modal = {
     this.previousFocus = null;
   }
 };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = Modal;
+}

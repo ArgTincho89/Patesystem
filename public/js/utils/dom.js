@@ -50,3 +50,7 @@ const ICONS = {
   trash: icon('trash', 18),
   plus: icon('plus', 18)
 };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { $, $$, create, on, showToast, clearElement, ICONS };
+}

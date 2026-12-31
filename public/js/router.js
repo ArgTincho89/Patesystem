@@ -61,3 +61,7 @@ const Router = {
     this.handleRoute();
   }
 };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = Router;
+}

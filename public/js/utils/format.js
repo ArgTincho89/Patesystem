@@ -95,3 +95,11 @@ function groupTransactionsByDate(transactions) {
     .sort(([a], [b]) => b.localeCompare(a))
     .map(([fecha, items]) => ({ fecha, items }));
 }
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    formatearEuro, formatearMoneda, formatearMonedaConCodigo, parseFecha,
+    formatFechaLarga, formatFechaCorta, formatMonth, formatMonthLabel,
+    getCurrentMonth, getToday, addMonths, groupTransactionsByDate
+  };
+}

@@ -53,3 +53,7 @@ function pickFinanceQuote() {
   try { localStorage.setItem('pate_last_quote', String(index)); } catch { /* storage unavailable */ }
   return FINANCE_QUOTES[index];
 }
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { FINANCE_QUOTES, pickFinanceQuote };
+}

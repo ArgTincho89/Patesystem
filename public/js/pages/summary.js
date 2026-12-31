@@ -281,3 +281,7 @@ const SummaryPage = {
     return panel;
   }
 };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = SummaryPage;
+}

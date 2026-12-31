@@ -110,3 +110,7 @@ const API = {
     delete(id) { return API.delete(`/transfers/${id}`); }
   }
 };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = API;
+}

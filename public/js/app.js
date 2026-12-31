@@ -180,3 +180,7 @@ const App = {
 };
 
 document.addEventListener('DOMContentLoaded', () => App.init());
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = App;
+}

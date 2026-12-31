@@ -175,3 +175,7 @@ const MonthPicker = {
     if (returnFocus && trigger.isConnected) trigger.focus();
   }
 };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { monthLongName, createMonthSelector, MonthPicker };
+}

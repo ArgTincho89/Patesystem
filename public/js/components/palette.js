@@ -157,3 +157,7 @@ const Palette = {
     if (restoreFocus && this.previousFocus?.isConnected) this.previousFocus.focus();
   }
 };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = Palette;
+}

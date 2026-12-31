@@ -231,3 +231,7 @@ const EstadisticasPage = {
     return { panel, chart };
   }
 };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = EstadisticasPage;
+}

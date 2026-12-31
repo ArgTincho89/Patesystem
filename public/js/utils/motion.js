@@ -213,3 +213,7 @@ const Motion = {
     observer.observe(container, { childList: true });
   }
 };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = Motion;
+}

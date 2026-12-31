@@ -73,3 +73,7 @@ const Menu = {
     return button;
   }
 };
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = Menu;
+}

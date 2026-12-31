@@ -165,3 +165,7 @@ const Nav = {
 function renderNavbar() {
   Nav.render();
 }
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { Nav, renderNavbar };
+}
