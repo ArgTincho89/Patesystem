@@ -821,7 +821,7 @@
 .tx-amount.is-transfer, .detail-amount.is-transfer, .row-amount.is-transfer { color: var(--transfer); }
 .tx-amount, .detail-amount, .row-amount, .day-total { font-variant-numeric: tabular-nums; }
 .tx.is-pending { opacity: 0.72; }
-.tx.is-pending .tx-icon { background: transparent; box-shadow: inset 0 0 0 1.5px dashed; border: 1.5px dashed color-mix(in srgb, var(--tone) 50%, transparent); }
+.tx.is-pending .tx-icon { background: transparent; border: 1.5px dashed color-mix(in srgb, var(--tone) 50%, transparent); }
 .tx.is-skipped .tx-title, .tx.is-skipped .tx-amount { text-decoration: line-through; color: var(--text-3); }
 
 @container page (min-width: 640px) {
